@@ -662,6 +662,19 @@ pub fn planning_token_budget(vram_total_mib: Option<u64>, unified_memory: bool) 
     }
 }
 
+/// The door's declared maximum side (its `/capabilities` `limits`; a 0 side means the build
+/// does not report limits) versus a model row's `max_side` (task-046, D-046-1): a split box's
+/// operator sizes their door, so the plan never asks for more than the door says it takes —
+/// the door's own number outranks any canned one. Returns the clamped side, or `None` when
+/// the limits are unset or already at least as generous as the row's.
+pub fn door_max_side(rec_max_side: u32, limits_max_width: u32, limits_max_height: u32) -> Option<u32> {
+    if limits_max_width == 0 || limits_max_height == 0 {
+        return None;
+    }
+    let door = limits_max_width.min(limits_max_height);
+    (door < rec_max_side).then_some(door)
+}
+
 /// Largest VAE decode tile on discrete GPUs of 15 GiB and up: an untiled decode of ~1.5 MP
 /// already fills a 16 GB card with the DiT resident, so 1 MP leaves margin. sd.cpp retries
 /// with smaller tiles only when allocating the decode fails (`GGML_STATUS_ALLOC_FAILED`); a
@@ -1493,6 +1506,18 @@ mod tests {
         assert_eq!(token_budget(Some(mac(16))), 4_096);
         assert!(mac(24) > mac(16) && mac(32) > mac(24), "more memory, more budget");
         assert_eq!(unified_memory_planning_mib(4096, te), 0, "never underflows");
+    }
+
+    #[test]
+    fn door_max_side_outranks_the_row() {
+        // A door that reports no limits (a pre-52491bd build) never changes the row.
+        assert_eq!(door_max_side(4096, 0, 0), None);
+        // The door's own word wins when it is tighter than the row's (D-046-1).
+        assert_eq!(door_max_side(4096, 2048, 4096), Some(2048));
+        assert_eq!(door_max_side(4096, 3072, 4096), Some(3072));
+        // A generous door does not raise the row, and an equal one changes nothing.
+        assert_eq!(door_max_side(4096, 4096, 4096), None);
+        assert_eq!(door_max_side(1536, 4096, 4096), None);
     }
 
     use super::*;

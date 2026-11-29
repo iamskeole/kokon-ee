@@ -1497,7 +1497,23 @@ impl Engine {
         // Sizes decided by code, per model (the product rule): the H3 door gets
         // the card's own row (4/8/16 MP, 32-px alignment, the makers' 16
         // references); every other pipeline keeps the active profile's row.
-        let rec = self.effective_rec(&cfg);
+        let mut rec = self.effective_rec(&cfg);
+        // The door's own declared limits outrank the row (task-046, D-046-1): on a split
+        // box the operator sized their door, so the plan never asks for more than the
+        // door says it takes. The probe answers only when the door is already loaded
+        // (a cold door 503s: it is planned from the row, and the step-3 caps check after
+        // the load still runs for the upscaler). The bundled path is untouched: that box
+        // is the service's own machine, which the 16 GB-era defaults describe.
+        let mut door_cap_note: Option<String> = None;
+        if cfg.external_engine.is_some() {
+            let client = SdcppClient::new_url(cfg.engine_base_url()).with_api_key(cfg.engine_api_key());
+            if let Ok(caps) = client.capabilities(Duration::from_secs(5)).await
+                && let Some(side) = planner::door_max_side(rec.max_side, caps.limits.max_width, caps.limits.max_height)
+            {
+                rec.max_side = side;
+                door_cap_note = Some(format!("Your door caps images at {} px on a side; the plan stays within that.", side));
+            }
+        }
         let vram = self.planning_vram(&cfg);
         let mask_info = mask.as_ref().map(|(m, _)| (Size::new(m.width(), m.height()), imaging::mask_bbox(m, 16), imaging::mask_coverage(m, 16)));
         let mut plan_inputs = plan_inputs(&cfg, images.iter().map(|i| i.size()).collect(), mask_info, vram);
@@ -1507,6 +1523,9 @@ impl Engine {
         let plan = planner::plan(&request, &plan_inputs, &rec)?;
         let mut seed = request.seed.unwrap_or_else(random_seed);
         let mut notes = plan.notes.clone();
+        if let Some(n) = door_cap_note {
+            notes.push(n);
+        }
         if mask_dropped {
             notes.push("This model has no inpaint pass (its editing is text and reference images): the marked area was not applied and the image was edited as a whole.".into());
         }
