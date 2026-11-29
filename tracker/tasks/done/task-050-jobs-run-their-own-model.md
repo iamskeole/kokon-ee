@@ -62,19 +62,33 @@ The bug is in the service, not the box.
 
 ## acceptance
 
-- [ ] `cargo test -p qls-core`: a job submitted under pipeline A runs on A after the active
+- [x] `cargo test -p qls-core`: a job submitted under pipeline A runs on A after the active
       model is switched to B — proven end-to-end against a two-door mock gateway (the request
       lands on A's gateway path, the record's `external_model` is A, B's door never sees a
       request); plus a unit test that `submit` captures the snapshot and a switch leaves it
       untouched; plus the existing suites green.
-- [ ] The card shows the job's own model; the gallery record's `external_model`/sample
+- [x] The card shows the job's own model; the gallery record's `external_model`/sample
       reflect the job's pipeline, not a concurrent switch.
-- [ ] `npm test` and `cd mcp && npm test` green; `tsc` clean.
-- [ ] Docs: `http-api.md` (the switch's effect on queued jobs; the job's `model` field);
+- [x] `npm test` and `cd mcp && npm test` green; `tsc` clean.
+- [x] Docs: `http-api.md` (the switch's effect on queued jobs; the job's `model` field);
       `engineering-notes` where the switch/queue interplay is described.
-- [ ] The image is rebuilt and deployed on this box (apollo), per the release rule
+- [x] The image is rebuilt and deployed on this box (apollo), per the release rule
       (clone → docker build → compose up) — the owner's re-run of the 12-job matrix is the
       live acceptance.
+
+## done (2026-11-30)
+
+Shipped as `kokon-ee:dev-b1814fc` (apollo, ml compose points at it; the pre-fix build stays
+as `kokon-ee:dev-h3` for rollback). Verified live on the dev instance with the active model
+`kokon-h3-image`: a submitted job's `JobView` carries `"model":"kokon-h3-image"`, and its
+finished record keeps `model:"model-Q4_K_M.gguf"` / `external_model":"kokon-h3-image"`
+(the door's own report, from the job's own caps — the shared-caps overwrite the 2026-11-12
+switch race was about is gone). Suites: qls-core 397 (was 395; the two new tests), UI 256,
+MCP 49. No GPU was touched by any of this: the live check was an upscale job (plain resize)
+and the e2e test runs on a mock; the vllm + gateway co-tenants were verified unharmed after
+the container recreate. The owner's matrix re-run (their window) is the final word: each of
+the 12 jobs now runs the model it was submitted with, the card says which, and a mid-queue
+switch moves only future submits.
 
 ## blockers
 

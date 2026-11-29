@@ -1,6 +1,6 @@
 # Status
 
-**Updated 2026-11-27.** This page is the fork's view. The upstream project's status (its
+**Updated 2026-11-30.** This page is the fork's view. The upstream project's status (its
 releases, its issues) is the origin's; the working state **of this fork** — what is in
 progress, next, the parked triggers — is [tracker/STATUS.md](../tracker/STATUS.md), which
 supersedes this page, and the current task is always the oldest file in
@@ -24,6 +24,14 @@ the prompts.
 
 ## Recently shipped on this fork
 
+- task-050: **a queued job runs the model it was submitted with** — a model switch used to
+  move the whole queue: a job's model-shaped decisions all re-read the *active* model at run
+  time, so a matrix submitted across several switches ran mostly on the last one picked (the
+  presets still varied — they ride in the request). A job now pins the pipeline it was
+  submitted with (the model, its sidecar doors, its prompt bundle); switching changes only
+  what the *next* submit picks up, and the job card names each job's model so the queue
+  shows it. The gallery record keeps the model the job's own door reported, not whatever a
+  mid-run switch made the shared engine report.
 - task-043: **H3's UI data and honest estimates** — the owner's three post-042 questions
   (with screenshots): (1) does the UI cap H3 at 16 refs? The service did (the row's cap),
   the UI didn't — it read the stale qwen profile (10). The /config reply now carries the

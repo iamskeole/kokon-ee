@@ -247,6 +247,8 @@ few things make that loop fast:
 - **The model is a small list**: Qwen-Image 2.1 Turbo (the default), Qwen-Image 2.1, Flux
   Image 3 Klein and MiniMax H3 Image — switchable where the box's config names a picker.
   The default never changes behind your back; a new model joins as a pick, not a swap.
+  A job keeps the model it was submitted with: switching while jobs are queued changes only
+  what the next submit picks up, and the queue's card names each job's model.
 
 ## How it works
 
