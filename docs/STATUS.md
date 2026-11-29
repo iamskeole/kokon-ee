@@ -24,6 +24,16 @@ the prompts.
 
 ## Recently shipped on this fork
 
+- task-052: **the Reference detail row is Auto** — it used to be 1 MP / Full
+  (1 MP the default: a calibration from the 16 GB era, which on this 24 GB box
+  unknowingly gave the model a 1 MP downscale of your photo on ordinary edits). It
+  is now **Auto / 1 MP / Full**: the planner gives the model the source at full
+  size whenever the card's GPU budget allows it without shrinking the render, and
+  falls back to the 1 MP copy when it doesn't — so a normal photo edited at its own
+  size goes to the model as is, while a 16 MP photo still gets 1 MP detail so its
+  render keeps its size. The row shows what the current plan actually got
+  ("(1 MP now)" / "(Full now)"); picking 1 MP or Full still overrides, for the
+  session, exactly as before.
 - task-050: **a queued job runs the model it was submitted with** — a model switch used to
   move the whole queue: a job's model-shaped decisions all re-read the *active* model at run
   time, so a matrix submitted across several switches ran mostly on the last one picked (the
