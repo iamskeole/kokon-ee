@@ -33,7 +33,7 @@ docker compose up -d        # on the box; config in config/config.json (docs/fre
 ```
 
 To generate images the box's gateway needs the image model (the ml repo pins it); the lab
-models (MobileSAM, BiRefNet-lite) and the watermark models download into the service's data
+models (MobileSAM, BiRefNet-lite) download into the service's data
 folder on first use. Most code changes (planner, geometry, UI logic, MCP) can be tested
 without a GPU through the unit tests.
 
@@ -107,6 +107,6 @@ AGPL and, if needed, under a commercial license too. Contributions are always al
 under the AGPL.
 
 Model weights are not part of this repository: the image model is pinned on the box (the ml
-repo's model home) and the lab and watermark models download into the service's data folder
+repo's model home) and the lab models download into the service's data folder
 from their authors, who keep their own licenses (see [NOTICE](NOTICE)). Please don't commit
 model files or other large binaries.

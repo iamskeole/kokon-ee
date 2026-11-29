@@ -82,8 +82,6 @@ is [docs/fresh-box.md](docs/fresh-box.md).
 - **Paint with colours**: one colour per thing, and say what goes there, right on the picture;
   **Select** picks an object with one click.
 - **Prompt+ for painted areas and Expand**, with a Standard or Detailed level.
-- **AI marking**: every image says, in its file and in an invisible watermark, that it was made
-  with AI ([docs/ai-marking.md](docs/ai-marking.md)).
 
 ---
 
@@ -346,9 +344,8 @@ box: `/config/service.json`). The full route list is in
 
 The service makes only two kinds of network request:
 
-- **Downloads:** the lab models, the watermark models and (on a single box) the upscalers,
-  from their authors' hosts (`huggingface.co`, GitHub, Adobe's watermark host), pinned by
-  size and SHA-256.
+- **Downloads:** the lab models and (on a single box) the upscalers, from their
+  authors' hosts (`huggingface.co`, GitHub), pinned by size and SHA-256.
 - **The gateway:** every inference call goes to the box's gateway (a host service), never to
   a cloud.
 
@@ -454,7 +451,7 @@ like the ones it was trained on.
 <br>
 
 The service's **Settings → Diagnostics** prints the box's health — the engine door, its
-capabilities, the lab models, the watermark — and a copy button for it. If a download fails,
+capabilities, the lab models — and a copy button for it. If a download fails,
 the report shows the file's download page and target folder so you can fetch it by hand.
 Engine failures live in the gateway's log, not the service's. For anything else, please
 [open an issue](https://github.com/GabrieleLozupone/kokon/issues/new) with your GPU, driver
@@ -545,13 +542,9 @@ Bug reports, example prompts and pull requests are welcome. Run the tests (`carg
 Kokon edits real photos. Don't use it to deceive, harass or impersonate people, or to make
 images of someone without their consent. You are responsible for what you create and share.
 
-Every image Kokon makes or changes with AI is marked as such, as the EU AI Act asks: in the
-file's metadata (IPTC Digital Source Type) and with an invisible watermark
-([TrustMark](https://github.com/adobe/trustmark), the text `Kokon-AI`) that survives JPEG,
-resizing and screenshots. Please don't remove these marks. If you publish a realistic image
-of real people, places or events, say that it was made or changed with AI. Settings →
-Diagnostics can check any image's marks; [docs/ai-marking.md](docs/ai-marking.md) has the
-details.
+Kokon's results are the models' outputs as they are — the service adds nothing to the files
+and trusts what you do with them. If you publish a realistic image of real people, places or
+events, say that it was made or changed with AI.
 
 ## License
 

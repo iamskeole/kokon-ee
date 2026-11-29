@@ -419,11 +419,6 @@ egress); it lists zones and edits records.
 - **Roll back / remove**: `docker compose down` in `~/infra/kokon`,
   delete the folder and the vhost (optionally the DNS record). The box
   started from zero, so there is nothing else to unwind.
-- **The watermark**: a fresh box has no watermark model yet, so its
-  early images carry a plain note in the record ("the invisible
-  watermark could not be added… the file's metadata still marks it as
-  made with AI"). The job succeeds; the model installs on first real
-  use like any lab model.
 - **An operational hazard (11-23, observed):** any client that talks to
   **vLLM through the gateway** (the box's agent runtimes, Open WebUI)
   makes the matrix evict a running image job mid-job — the sets are

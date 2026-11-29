@@ -137,7 +137,7 @@ browser UI (React, embedded in the service)      kokon-mcp (mcp/, stdio)      sc
 ```
 
 - `crates/qls-core`: all the logic. `sdcpp.rs` is the only file that knows sd-server's request
-  format; `catalog.rs` pins the service box's downloads (upscalers, watermark, lab GGUFs);
+  format; `catalog.rs` pins the service box's downloads (upscalers, the lab's models);
   `planner.rs` decides sizes and memory; the lab is `matting.rs`/`segment.rs` + `onnx.rs`.
 - `crates/qls-service`: the headless HTTP service, single instance; `remote.rs` embeds the
   browser UI and runs the LAN listener. `src/`: the browser UI (React), logic in
@@ -200,7 +200,6 @@ long-job protocol above applies.
 | [docs/service-on-prod-box.md](docs/service-on-prod-box.md) | the split deployment: the service + browser UI on the stable box behind nginx, all inference on the accelerator through its one-door gateway — with the paste-able handover prompt, compose/config/nginx references, and the verification checklist |
 | [docs/http-api.md](docs/http-api.md), [docs/remote-access.md](docs/remote-access.md), [docs/docker.md](docs/docker.md) | the service API, LAN access, the image |
 | [docs/prompting.md](docs/prompting.md), [docs/showcase-prompts.md](docs/showcase-prompts.md) | prompt guide and examples |
-| [docs/ai-marking.md](docs/ai-marking.md) | the AI watermark and provenance checks |
 
 ## Keeping the status pages current
 

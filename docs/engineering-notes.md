@@ -29,13 +29,13 @@ browser UI (React, embedded in the service)      kokon-mcp (MCP, stdio)      scr
 | `process.rs` | The engine door: probing, adopting, remembering the gateway's models; no process is ever owned |
 | `engine.rs` | Async job queue, cancellation, OOM retry, saving |
 | `speed.rs` | Per-machine speed calibration of time estimates |
-| `diagnostics.rs` | Local GPU detection, box-health report (the engine door, the lab doors, upscalers, watermark) |
+| `diagnostics.rs` | Local GPU detection, box-health report (the engine door, the lab doors, upscalers) |
 | `store.rs` | SQLite: the gallery + content-addressed inputs (and, task-032, the project list beside them) |
 | `projects.rs` | The project list every device shares (the box's database): merged saves, tombstones, finished jobs |
 | `paths.rs` | Path validation (no UNC/device/ADS/traversal, never overwrite) |
-| `catalog.rs` | Pinned downloads the *service box* keeps: upscaler models, the watermark ONNX, the lab GGUFs; the engine build tag |
+| `catalog.rs` | Pinned downloads the *service box* keeps: upscaler models, the lab GGUFs; the engine build tag |
 | `matting.rs`, `segment.rs` | The lab: in-process GGUF inference (MobileSAM, BiRefNet) and the `kokon-vision` door client |
-| `onnx.rs` | ONNX Runtime for the lab and the watermark (CPU/Vulkan) |
+| `onnx.rs` | ONNX Runtime for the lab (CPU/Vulkan) |
 | `config.rs` | The box settings: engine door, vision door, model entries, sample settings (schema 19) |
 | `modelfile.rs` | What a `.gguf` / `.safetensors` file is, read from its header only (used by `/diagnostics`) |
 | `crates/qls-service` | Headless service and stable HTTP API; single instance; lifecycle. `remote.rs`: the embedded browser UI, password sign-in and the LAN listener (rules in `qls_core::remote`) |
@@ -98,7 +98,7 @@ adopts it and never owns it (`config.json`'s `externalEngine` block):
 
 - **The service box** (this repo's image): the browser UI, the API, the job queue, the gallery
   and the lab. It is the only custom layer; everything it runs on its own CPU/GPU is stock
-  inference (ONNX Runtime for the lab and the watermark, GGUF for the lab's in-process models).
+  inference (ONNX Runtime and GGUF for the lab's in-process models).
 - **The engine box**: stock engines behind the box's one-door gateway — stable-diffusion.cpp
   for the image model, llama.cpp for the prompt-enhancer sidecars, vision.cpp for the lab's
   `kokon-vision` door. It is not part of this repo: the gateway's config names it (see
@@ -458,8 +458,7 @@ aspect ratios), the result is saved in SDR and the job's notes say why.
 ## Downloads
 
 Sources, sizes and SHA-256 sums are pinned in `crates/qls-core/src/catalog.rs`. What the
-service box downloads: the lab's two GGUFs (MobileSAM, BiRefNet-lite), the watermark's ONNX
-models, and (on a single box) the upscalers. Files ≥ 16 MB download over 8 parallel
+service box downloads: the lab's two GGUFs (MobileSAM, BiRefNet-lite), and (on a single box) the upscalers. Files ≥ 16 MB download over 8 parallel
 connections in 8 MB pieces (HTTP Range, positional writes into a preallocated `.part`,
 finished pieces recorded in `.part.segments` so pause or a crash can resume). When nothing is
 left to start, idle connections also fetch the piece with the most left; the first to finish

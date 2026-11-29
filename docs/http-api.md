@@ -45,7 +45,7 @@ The service has to be running for `service.json` to exist and be current.
 | GET | `/status` | Engine state (through the gateway), model, GPU and VRAM, active job, queue |
 | GET | `/jobs` | List the jobs the service knows about |
 | GET, PUT | `/config` | Read or replace the box settings (GET adds `activeModel`: the active model's derived row — refs cap and preset tiers — that the UI renders, 043); the reply to PUT says whether the engine door changed |
-| GET | `/diagnostics` | Box health: the engine door, its capabilities, the lab models, the watermark — as JSON |
+| GET | `/diagnostics` | Box health: the engine door, its capabilities, the lab models — as JSON |
 | GET | `/logs?lines=200` | Tail of the service log (default 200 lines, at most 4000) |
 | GET | `/enhancer/defaults` | The built-in system prompts for Prompt+ |
 
@@ -103,7 +103,7 @@ gateway — `config.json`'s `visionEngine`), never in the browser:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/downloads` | The download that is running (lab models, upscalers, watermark models), if any |
+| GET | `/downloads` | The download that is running (lab models, upscalers), if any |
 | POST | `/downloads/cancel` | Cancel it |
 | POST | `/upscalers/{name}/download` | Download one upscaler to the box (refused on a split box: the engine box keeps its own) |
 
@@ -116,7 +116,6 @@ gateway — `config.json`'s `visionEngine`), never in the browser:
 | GET | `/inputs/{id}` | The stored input's record |
 | GET | `/inputs/{id}/image`, `/inputs/{id}/thumb` | The image, or its thumbnail |
 | GET | `/inputs/{id}/preview` | A screen-sized copy (at most 1280 px on the long side, JPEG; PNG if it has transparency), made on first request |
-| POST | `/provenance/check` | What an image's AI markings say: raw image bytes as the body (up to 210 MB), nothing stored. Answers `ai`, `metadata` (`digital_source_type`, `creator_tool`, `c2pa_manifest`), `watermark` (`checked`, `found`, `kokon`, `text`), `sha256`, `checked_at`; see [ai-marking.md](ai-marking.md) |
 | POST | `/image-info` | Size, aspect, type and embedded generation metadata of an image |
 | POST | `/private/clear` | End private mode: delete every private input and result |
 
