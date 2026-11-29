@@ -1,7 +1,6 @@
 import { Activity, Copy, Cpu, HardDrive, Heart, Layers, RefreshCw, RotateCcw, Settings2, Users, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { AiMarkingCard } from "./AiCheck";
 import { People } from "./People";
 import { native } from "../lib/native";
 import { getState, refreshStatus, setState, startTour, toastError, toastInfo, useStore } from "../lib/store";
@@ -253,7 +252,6 @@ export function Settings() {
             <>
               <RepoCard />
               <SupportCard />
-              <AiMarkingCard />
               <PathField label="Save images to" value={cfg.outputDir} />
               <PathField label="stable-diffusion.cpp folder" value={cfg.sdcppDir} />
               <div className="field-row">

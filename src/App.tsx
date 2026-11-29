@@ -19,7 +19,6 @@ import { Stage } from "./components/Stage";
 import { Tour } from "./components/Tour";
 import { PromptTips } from "./components/PromptTips";
 import { Shortcuts } from "./components/Shortcuts";
-import { AiCheck } from "./components/AiCheck";
 import { WHATS_NEW_VERSION, WhatsNew } from "./components/WhatsNew";
 import { maxRefs, whatsNewDue } from "./lib/logic";
 import { UpscalerCompare } from "./components/Upscalers";
@@ -310,7 +309,6 @@ export default function App() {
       {overlay === "whats-new" && <WhatsNew />}
       {overlay === "prompt-tips" && <PromptTips />}
       {overlay === "shortcuts" && <Shortcuts />}
-      {overlay === "ai-check" && <AiCheck />}
       {compareUpscalers && <UpscalerCompare />}
     </>
   );

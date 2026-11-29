@@ -13,7 +13,7 @@ import { activeLoras, buildRequest, composing, DEFAULT_MAX_REFS, emptyComposer, 
 import { keepLabsIn, labsChanged, labSources, loadLab, type LabStore } from "./layerDoc";
 import type { ActiveModel, AppErrorBody, ExternalEngine, ExternalModel, GenerationRecord, GenerationRequest, InputRecord, JobView, LoraItem, ServerState, StatusResponse } from "./types";
 
-export type Overlay = null | "gallery" | "settings" | "inpaint" | "expand" | "layers" | "boxes" | "welcome" | "whats-new" | "prompt-tips" | "shortcuts" | "ai-check";
+export type Overlay = null | "gallery" | "settings" | "inpaint" | "expand" | "layers" | "boxes" | "welcome" | "whats-new" | "prompt-tips" | "shortcuts";
 
 export interface SessionItem {
   key: string;
