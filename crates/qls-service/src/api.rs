@@ -1588,6 +1588,9 @@ fn percent_decode(s: &str) -> String {
 // The user's own model files (#14)
 // ---------------------------------------------------------------------------------------
 
+/// Switches the active pipeline — the one *future* jobs are submitted with. A job already
+/// in the queue keeps the pipeline it was submitted with (task-050: each job pins its own
+/// submit's model, its doors and its bundle, so a switch never moves queued work).
 async fn models_switch(State(s): St, Json(b): Json<ExternalEngine>) -> ApiResult<Json<Value>> {
     let model_id = b.model.clone();
     let mut cfg = s.engine.config();

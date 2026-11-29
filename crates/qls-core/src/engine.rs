@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, broadcast};
 
 use crate::bbox;
-use crate::config::{AppConfig, LoraEntry};
+use crate::config::{AppConfig, ExternalEngine, LoraEntry};
 use crate::diagnostics::{GpuInfo, query_gpus};
 use crate::enhancer;
 use crate::error::{AppError, AppResult, ErrorCode, translate_generation_failure};
@@ -103,6 +103,12 @@ pub struct JobView {
     /// job. A named account sees and touches only the jobs carrying its own name (D-MU6).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// The pipeline the job runs on: the active external model at submit time (task-050).
+    /// A model switched in the picker while the job queued does not move it — its door is
+    /// what gets loaded when it starts (the others are evicted for it). Absent for bundled
+    /// engines, which have one pipeline: the profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub plan: Option<Plan>,
     pub seed: Option<i64>,
     pub results: Vec<GenerationRecord>,
@@ -120,6 +126,10 @@ struct Job {
     workspace: Option<PathBuf>,
     /// The prompt enhancer's finished text, kept for a retry (out of memory).
     enhanced: Option<String>,
+    /// The pipeline the job was submitted with: the active external engine at submit time
+    /// (the model, its doors, its bundle). `run_job` builds its config from this, so a
+    /// model switched in the picker while the job queued does not move the job (task-050).
+    pipeline: Option<ExternalEngine>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -730,11 +740,16 @@ impl Engine {
         if upscale && request.images.is_empty() {
             return Err(AppError::invalid("Choose an image to upscale."));
         }
+        // The job's pipeline snapshot (task-050): the active external engine at submit time.
+        // It is what the job will run on, whatever the picker switches to while the job
+        // waits in the queue — a queued job keeps the door it was submitted with.
+        let cfg = self.config();
+        let pipeline = cfg.external_engine.clone();
         // The active model's reference cap (its card, from its recommended-settings
         // row — the profile's for bundled engines, the code's for the H3 door):
         // reject at submit, before the job is queued; the planner re-checks at job
         // start (it also sees the mask and outpaint).
-        let max_refs = self.effective_rec(&self.config()).max_references as usize;
+        let max_refs = self.effective_rec(&cfg, &self.active_model_id(&cfg)).max_references as usize;
         if request.images.len() > max_refs {
             return Err(AppError::invalid(format!("Use at most {max_refs} reference images.")));
         }
@@ -772,6 +787,7 @@ impl Engine {
             scene: None,
             client: request.client.clone(),
             user: request.user.clone(),
+            model: pipeline.as_ref().map(|p| p.model.clone()),
             plan: None,
             seed: request.seed,
             results: vec![],
@@ -781,7 +797,7 @@ impl Engine {
         };
         {
             let mut jobs = self.jobs.lock().unwrap();
-            jobs.insert(id.clone(), Job { view, request, cancel: false, retried_oom: false, workspace, enhanced: None });
+            jobs.insert(id.clone(), Job { view, request, cancel: false, retried_oom: false, workspace, enhanced: None, pipeline });
             let mut order = self.order.lock().unwrap();
             order.push_back(id.clone());
             // Keep memory bounded: drop the oldest finished jobs.
@@ -1368,7 +1384,7 @@ impl Engine {
     /// profile left in the config file.
     pub fn active_model_info(&self, cfg: &AppConfig) -> crate::config::ActiveModel {
         let model = self.active_model_id(cfg);
-        let rec = self.effective_rec(cfg);
+        let rec = self.effective_rec(cfg, &model);
         crate::config::ActiveModel {
             model,
             max_references: rec.max_references,
@@ -1385,21 +1401,15 @@ impl Engine {
         enhancer::is_h3_family(self.entry_bundle_family(cfg, model).as_deref())
     }
 
-    /// The active model's size row (D-044-12): the model's own row from the config
-    /// data when it carries one (H3's makers' card), else the profile's row (the
-    /// qwen models). No per-model code: a new model takes a row in the config file.
-    fn effective_rec(&self, cfg: &crate::config::AppConfig) -> crate::config::RecommendedSettings {
-        let profile = cfg.profile();
-        let active_model: String = cfg
-            .external_engine
-            .as_ref()
-            .map(|e| e.model.clone())
-            .unwrap_or_else(|| profile.diffusion_model.to_string_lossy().into_owned());
+    /// The model's size row (D-044-12): the model's own row from the config data when it
+    /// carries one (H3's makers' card), else the profile's row (the qwen models). No
+    /// per-model code: a new model takes a row in the config file.
+    fn effective_rec(&self, cfg: &crate::config::AppConfig, model: &str) -> crate::config::RecommendedSettings {
         cfg.models
             .iter()
-            .find(|m| m.model == active_model)
+            .find(|m| m.model == model)
             .and_then(|m| m.recommended_settings.clone())
-            .unwrap_or_else(|| profile.recommended_settings.clone())
+            .unwrap_or_else(|| cfg.profile().recommended_settings.clone())
     }
 
     pub fn preview_plan(
@@ -1416,15 +1426,15 @@ impl Engine {
         inputs.speed_factor = self.speed_factor(&cfg);
         inputs.hide_uncalibrated = !crate::speed::show_uncalibrated(&cfg, self.gpu().as_ref());
         inputs.unified_memory = self.gpu().is_some_and(|g| g.unified);
-        planner::plan(req, &inputs, &self.effective_rec(&cfg))
+        planner::plan(req, &inputs, &self.effective_rec(&cfg, &self.active_model_id(&cfg)))
     }
 
     async fn run_job(self: Arc<Self>, id: &str) -> AppResult<()> {
         let started = Instant::now();
-        let (request, workspace) = {
+        let (request, workspace, job_pipeline) = {
             let jobs = self.jobs.lock().unwrap();
             let j = jobs.get(id).ok_or_else(|| AppError::internal("job vanished"))?;
-            (j.request.clone(), j.workspace.clone())
+            (j.request.clone(), j.workspace.clone(), j.pipeline.clone())
         };
         self.update(id, |j| {
             j.view.status = JobStatus::Preparing;
@@ -1432,19 +1442,29 @@ impl Engine {
             j.view.queue_position = 0;
         });
 
+        // The job's config (task-050): the box as it is when the job starts, with the
+        // pipeline the job was submitted with — not whatever the picker switched to while
+        // the job waited (the 2026-11-29 matrix ran mostly on the last model for exactly
+        // that reason). Box-level settings (VRAM, upscaler, LoRAs) apply as they are now;
+        // only the pipeline is pinned to submittal (D-050-1).
+        let cfg = {
+            let mut c = self.config();
+            c.external_engine = job_pipeline.clone();
+            c
+        };
+
         // A painted area or coloured marks on a model with no inpaint pass
         // (schema 19: the entry says so — the H3 card's editing is text and
         // reference images, no mask input): dropped, and the job runs as a
         // whole-image edit of image 1. The brush is hidden for such models in
         // the UI; this is the raw-API defence — a mask to that door would be
         // a full re-render steered by a blurred reference, not an inpaint.
-        let cfg0 = self.config();
-        let active_model: String = cfg0
+        let active_model: String = cfg
             .external_engine
             .as_ref()
             .map(|e| e.model.clone())
-            .unwrap_or_else(|| cfg0.profile().diffusion_model.to_string_lossy().into_owned());
-        let supports_inpaint = cfg0
+            .unwrap_or_else(|| cfg.profile().diffusion_model.to_string_lossy().into_owned());
+        let supports_inpaint = cfg
             .models
             .iter()
             .find(|m| m.model == active_model)
@@ -1489,12 +1509,11 @@ impl Engine {
         self.check_cancel(id)?;
 
         // 2. Plan.
-        let cfg = self.config();
         let profile = cfg.profile().clone();
         // Sizes decided by code, per model (the product rule): the H3 door gets
         // the card's own row (4/8/16 MP, 32-px alignment, the makers' 16
         // references); every other pipeline keeps the active profile's row.
-        let mut rec = self.effective_rec(&cfg);
+        let mut rec = self.effective_rec(&cfg, &active_model);
         // The door's own declared limits outrank the row (task-046, D-046-1): on a split
         // box the operator sized their door, so the plan never asks for more than the
         // door says it takes. The probe answers only when the door is already loaded
@@ -1547,7 +1566,7 @@ impl Engine {
         // 3. Backend.
         // A job that also starts the server is not a fair speed sample (startup, first load).
         // External engines are matched by the file name the gateway's model reports, not by a local path.
-        let ext_model = self.config().external_engine().map(|e| e.model_name.clone());
+        let ext_model = cfg.external_engine().map(|e| e.model_name.clone());
         let model_loaded = self.server.capabilities().is_some_and(|c| match &ext_model {
             Some(name) => c.model_matches(Path::new(name)),
             None => c.model_matches(&profile.diffusion_model),
@@ -1880,12 +1899,12 @@ impl Engine {
             if let Some(j) = self.job(id) {
                 plan3.notes = j.notes;
             }
-            let (p, req3, inputs3, mask3, icc3, ws, enh3, loras3) = (post.clone(), request.clone(), inputs_meta.clone(), mask_rec.clone(), icc.clone(), workspace.clone(), enhanced.clone(), loras.clone());
+            let (p, req3, inputs3, mask3, icc3, ws, enh3, loras3, job3, caps3) = (post.clone(), request.clone(), inputs_meta.clone(), mask_rec.clone(), icc.clone(), workspace.clone(), enhanced.clone(), loras.clone(), job_pipeline.clone(), caps.clone());
             let rec = blocking(move || {
                 let final_img = pipeline::finish(content, &p)?;
                 let duration_ms = duration_start.elapsed().as_millis() as u64;
                 let pipeline = (pipeline_rec != PipelineRecord::default()).then_some(pipeline_rec);
-                this.save_result(&final_img, &req3, &plan3, seed + i as i64, &inputs3, mask3.as_ref(), icc3.as_deref(), duration_ms, ws.as_deref(), i, pipeline, original.as_ref(), enh3, loras3)
+                this.save_result(&final_img, &req3, &plan3, seed + i as i64, &inputs3, mask3.as_ref(), icc3.as_deref(), duration_ms, ws.as_deref(), i, pipeline, original.as_ref(), enh3, loras3, job3, &caps3)
             })
             .await?;
             if !request.private {
@@ -2729,6 +2748,12 @@ impl Engine {
         original: Option<&image::RgbaImage>,
         enhanced_prompt: Option<String>,
         loras: Vec<AppliedLora>,
+        // The job's own pipeline (task-050) — the model and sample values it ran with, even
+        // if the picker switched since it was submitted. `None` for bundled engines.
+        job_pipeline: Option<ExternalEngine>,
+        // The job's door, as it reported itself when the job ran (not the shared server
+        // state, which a mid-run /models/switch overwrites).
+        caps: &Capabilities,
     ) -> AppResult<GenerationRecord> {
         let cfg = self.config();
         let id = new_id();
@@ -2780,9 +2805,10 @@ impl Engine {
         };
         // The external engine's sample overrides (config externalEngine.sample) change what is
         // actually sent: the metadata records the values that were run, not the planned ones
-        // (which describe the quality preset, not the model's recipe).
-        let (rec_steps, rec_cfg, rec_sampler) = match cfg.external_engine() {
-            Some(ext) => pipeline::effective_sample(plan.steps, plan.cfg, &plan.sampler, &ext.sample),
+        // (which describe the quality preset, not the model's recipe) — from the job's own
+        // pipeline (task-050), not whatever the picker switched to since.
+        let (rec_steps, rec_cfg, rec_sampler) = match &job_pipeline {
+            Some(p) => pipeline::effective_sample(plan.steps, plan.cfg, &plan.sampler, &p.sample),
             None => (plan.steps, plan.cfg, plan.sampler.clone()),
         };
         let mut rec = GenerationRecord {
@@ -2801,16 +2827,17 @@ impl Engine {
             working_width: plan.working.width,
             working_height: plan.working.height,
             // Kokon's own engine records the profile's model. An external engine records the
-            // name it reports for itself: the gateway, not Kokon, decides what is loaded.
-            model: cfg
-                .external_engine()
-                .and_then(|_| self.server.capabilities())
-                .and_then(|c| (!c.model.name.is_empty()).then_some(c.model.name.clone()))
+            // name its door reported for itself — from the job's own caps (task-050): the
+            // gateway, not Kokon, decides what is loaded.
+            model: job_pipeline
+                .as_ref()
+                .and_then(|_| (!caps.model.name.is_empty()).then(|| caps.model.name.clone()))
                 .unwrap_or_else(|| cfg.profile().model_name()),
             // ...and, when the engine is external, the tenant it was sent to: the reported
             // name alone cannot distinguish tenants that serve the same file name
-            // (2026-11-12 box: klein and qwen-full both report "model-Q8_0.gguf").
-            external_model: cfg.external_engine().map(|e| e.model.clone()),
+            // (2026-11-12 box: klein and qwen-full both report "model-Q8_0.gguf"). The job's
+            // own pipeline (task-050), not whatever the picker switched to since.
+            external_model: job_pipeline.map(|p| p.model),
             sampler: rec_sampler,
             scheduler: None,
             steps: rec_steps,
@@ -3046,6 +3073,208 @@ mod tests {
         let am3 = e3.active_model_info(&cfg);
         assert_eq!(am3.model, cfg.profile().diffusion_model.file_name().unwrap().to_string_lossy().into_owned());
         assert_eq!(am3.max_references, prof.max_references);
+    }
+
+    /// A job keeps the pipeline it was submitted with (task-050): `submit` takes a snapshot
+    /// of the active external engine, and a model switched in the picker afterwards does not
+    /// move the queued job.
+    #[test]
+    fn a_job_carries_the_pipeline_it_was_submitted_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let _cfgdir = use_config_dir(&dir.path().join("cfg"));
+        let mut cfg = AppConfig { sdcpp_dir: dir.path().join("sdcpp"), ..AppConfig::default() };
+        cfg.external_engine = Some(ExternalEngine {
+            gateway: "http://127.0.0.1:8080".into(),
+            model: "ten-a".into(),
+            model_name: "model-a.gguf".into(),
+            ..Default::default()
+        });
+        let e = Engine::new(cfg, dir.path()).unwrap();
+
+        let job = e.submit(GenerationRequest { prompt: "a quiet room".into(), ..Default::default() }, None).unwrap();
+        assert_eq!(job.model.as_deref(), Some("ten-a"), "the job names the pipeline it was submitted with");
+        let snap = e.jobs.lock().unwrap().get(&job.id).unwrap().pipeline.clone();
+        assert_eq!(snap.as_ref().map(|p| p.model.as_str()), Some("ten-a"));
+
+        // The picker switches to another model (the two moves /models/switch makes).
+        let mut switched = e.config();
+        switched.external_engine = Some(ExternalEngine {
+            gateway: "http://127.0.0.1:8080".into(),
+            model: "ten-b".into(),
+            model_name: "model-b.gguf".into(),
+            ..Default::default()
+        });
+        e.set_config(switched).unwrap();
+        e.server.switch_external_caps("ten-b");
+
+        // The active model moved on; the queued job did not.
+        assert_eq!(e.active_model_id(&e.config()), "ten-b");
+        let snap = e.jobs.lock().unwrap().get(&job.id).unwrap().pipeline.clone();
+        assert_eq!(snap.as_ref().map(|p| p.model.as_str()), Some("ten-a"), "a switch does not move a queued job");
+        assert_eq!(e.job(&job.id).unwrap().model.as_deref(), Some("ten-a"));
+    }
+
+    /// A one-listener stand-in for the gateway's two image doors (task-050): requests to
+    /// `/<tenant>/sdcpp/v1/*` answer as that tenant's door — capabilities (the tenant's own
+    /// model name), an img_gen accept, one completed job with a 1×1 image, no DGL scripts.
+    /// Every request line is recorded, so a test can assert which door a job ran on.
+    async fn two_door_gateway(a_name: &str, b_name: &str) -> (u16, Arc<Mutex<Vec<String>>>) {
+        use base64::Engine as _;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let png = {
+            let img = image::RgbaImage::new(1, 1);
+            base64::engine::general_purpose::STANDARD.encode(imaging::encode_png(&img, &[], None, true).unwrap())
+        };
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (a, b) = (a_name.to_string(), b_name.to_string());
+        let seen_gate = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let seen = seen_gate.clone();
+                let a = a.clone();
+                let b = b.clone();
+                let png = png.clone();
+                tokio::spawn(async move {
+                    let mut req = Vec::new();
+                    let mut buf = [0u8; 8192];
+                    loop {
+                        let Ok(n) = sock.read(&mut buf).await else { return };
+                        if n == 0 {
+                            break;
+                        }
+                        req.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&req).to_string();
+                        if let Some(end) = text.find("\r\n\r\n") {
+                            let len = text
+                                .lines()
+                                .find_map(|l| {
+                                    l.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .map(|v| v.trim().parse::<usize>().unwrap())
+                                })
+                                .unwrap_or(0);
+                            if req.len() >= end + 4 + len {
+                                break;
+                            }
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&req).to_string();
+                    let line = text.lines().next().unwrap_or("").to_string();
+                    seen.lock().unwrap().push(line.clone());
+                    let mut parts = line.split_whitespace();
+                    let method = parts.next().unwrap_or("");
+                    let path = parts.next().unwrap_or("");
+                    let seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+                    let is_sdcpp = seg.len() >= 3 && seg[1] == "sdcpp" && seg[2] == "v1";
+                    let (status, body) = if is_sdcpp && method == "GET" {
+                        let name = if seg[0] == "ten-a" { a } else { b };
+                        match seg.get(3).copied().unwrap_or("") {
+                            "capabilities" => (200, serde_json::json!({ "model": { "name": name }, "supported_modes": ["img_gen"] }).to_string()),
+                            "scripts" => (404, "Not Found".to_string()),
+                            "jobs" => (200, serde_json::json!({
+                                "id": seg.get(4).copied().unwrap_or(""),
+                                "status": "completed",
+                                "result": { "images": [{ "index": 0, "b64_json": png }] }
+                            }).to_string()),
+                            _ => (404, "Not Found".to_string()),
+                        }
+                    } else if is_sdcpp && method == "POST" && seg.get(3) == Some(&"img_gen") {
+                        (202, r#"{"id":"job-1"}"#.to_string())
+                    } else {
+                        (404, "Not Found".to_string())
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    if sock.write_all(head.as_bytes()).await.is_err() || sock.write_all(body.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    let _ = sock.flush().await;
+                });
+            }
+        });
+        (port, seen)
+    }
+
+    /// End to end on two mock doors (task-050, the 2026-11-29 matrix): the job is submitted
+    /// under tenant A, the picker then switches to tenant B, and the job still runs A — it
+    /// loads A's door, plans A's row and records A; B's door never sees a request.
+    #[tokio::test]
+    async fn a_queued_job_runs_the_model_it_was_submitted_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let _cfgdir = use_config_dir(&dir.path().join("cfg"));
+        let (port, seen) = two_door_gateway("model-a.gguf", "model-b.gguf").await;
+
+        // Two rows, deliberately different: A plans 4 MP at align 32 on euler, B 1 MP on lms.
+        let row_a = crate::config::RecommendedSettings {
+            sampler: "euler".into(),
+            area_fast: 4 * 1024 * 1024,
+            area_balanced: 8 * 1024 * 1024,
+            area_quality: 16 * 1024 * 1024,
+            align: 32,
+            max_side: 4096,
+            max_references: 16,
+            buckets: false,
+            ..Default::default()
+        };
+        let row_b = crate::config::RecommendedSettings {
+            sampler: "lms".into(),
+            area_fast: 1024 * 1024,
+            area_balanced: 1536 * 1536,
+            area_quality: 2048 * 2048,
+            align: 16,
+            max_side: 2048,
+            max_references: 10,
+            buckets: false,
+            ..Default::default()
+        };
+        let mut cfg = AppConfig { sdcpp_dir: dir.path().join("sdcpp"), ..AppConfig::default() };
+        cfg.external_engine = Some(ExternalEngine {
+            gateway: format!("http://127.0.0.1:{port}"),
+            model: "ten-a".into(),
+            model_name: "model-a.gguf".into(),
+            ..Default::default()
+        });
+        cfg.models = vec![
+            crate::config::ExternalModel { model: "ten-a".into(), recommended_settings: Some(row_a), ..Default::default() },
+            crate::config::ExternalModel { model: "ten-b".into(), recommended_settings: Some(row_b), ..Default::default() },
+        ];
+        let e = Engine::new(cfg, dir.path()).unwrap();
+
+        // Submitted under A …
+        let job = e.submit(GenerationRequest { prompt: "a quiet room".into(), ..Default::default() }, None).unwrap();
+        assert_eq!(job.model.as_deref(), Some("ten-a"));
+        // … then the picker switches to B (the same moves /models/switch makes).
+        let mut switched = e.config();
+        switched.external_engine = Some(ExternalEngine {
+            gateway: format!("http://127.0.0.1:{port}"),
+            model: "ten-b".into(),
+            model_name: "model-b.gguf".into(),
+            ..Default::default()
+        });
+        e.set_config(switched).unwrap();
+        e.server.switch_external_caps("ten-b");
+
+        // The job runs A, not B.
+        e.clone().run_job(&job.id).await.unwrap();
+        let done = e.job(&job.id).unwrap();
+        assert_eq!(done.status, JobStatus::Done);
+        assert_eq!(done.model.as_deref(), Some("ten-a"));
+        let rec = &done.results[0];
+        assert_eq!(rec.external_model.as_deref(), Some("ten-a"), "the record names the door it ran on");
+        assert_eq!(rec.model, "model-a.gguf", "A's door reported itself");
+        assert_eq!(rec.sampler, "euler", "A's recipe, not B's");
+        // The plan took A's row: its fast tier is 4 MP, B's would be 1 MP.
+        let area = done.plan.as_ref().unwrap().output.area();
+        assert!((3 * 1024 * 1024..=5 * 1024 * 1024).contains(&area), "planned on A's 4 MP row, not B's 1 MP: {area}");
+        // Only A's door ever saw a request.
+        let seen = seen.lock().unwrap().join("\n");
+        assert!(seen.contains("/ten-a/sdcpp/v1/img_gen"), "A's door received the job:\n{seen}");
+        assert!(!seen.contains("ten-b"), "B's door was never asked for:\n{seen}");
     }
 
     /// End to end on a real iPhone HEIC (QLS_TEST_HEIC, ffmpeg on PATH): import, simulated
@@ -3658,7 +3887,7 @@ mod tests {
         let inputs = crate::planner::PlanInputs { vram_total_mib: Some(16303), ..Default::default() };
         let save = |req: &GenerationRequest, enhanced: Option<String>| {
             let plan = crate::planner::plan(req, &inputs, &crate::config::RecommendedSettings::default()).unwrap();
-            e.save_result(&img, req, &plan, 1, &[], None, None, 10, None, 0, None, None, enhanced, Vec::new()).unwrap()
+            e.save_result(&img, req, &plan, 1, &[], None, None, 10, None, 0, None, None, enhanced, Vec::new(), None, &Capabilities::default()).unwrap()
         };
         // Prompt+ review: the user sends the text Prompt+ wrote (maybe changed), with their words.
         let long = "A ginger cat asleep on a sunlit windowsill, soft morning light from the left.";
