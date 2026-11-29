@@ -237,6 +237,41 @@ struct EnlargeOptions {
     prescale: bool,
 }
 
+/// How the upscaler runs on the active engine (task-047): as a DGL job on the current
+/// builds (the model file on the engine box) or on the one-shot endpoint of older ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UpscalerRun {
+    /// The model's name on the engine (what the result's metadata shows).
+    name: String,
+    /// The model file on the engine box: set for a DGL job, None for the one-shot endpoint.
+    dgl_path: Option<String>,
+}
+
+/// Which of those (pure, task-047): the door's list decides whether it carries the model,
+/// its build decides how it can run it. The current builds (52491bd and up) run it only as
+/// a DGL job — the one-shot endpoint was deleted in the build's #2404 refactor, and the
+/// door's DGL file policy only reaches its model directories — so the box names the door's
+/// own upscaler folder in the config. Older builds (the bundled Kokon engine) run the
+/// one-shot endpoint. Neither: the enlargement is a plain resize and the note says why.
+fn pick_upscaler(caps: &crate::sdcpp::Capabilities, dgl_available: bool, upscalers_dir: Option<&str>, name: Option<&str>) -> Option<UpscalerRun> {
+    let Some(name) = name else {
+        return None;
+    };
+    if !caps.has_upscaler(name, false) {
+        return None;
+    }
+    if dgl_available {
+        let Some(dir) = upscalers_dir else {
+            return None;
+        };
+        return Some(UpscalerRun { name: name.to_string(), dgl_path: Some(format!("{}/{name}.pth", dir.trim_end_matches('/'))) });
+    }
+    if caps.upscale {
+        return Some(UpscalerRun { name: name.to_string(), dgl_path: None });
+    }
+    None
+}
+
 /// Planner inputs from the configuration and measured facts.
 pub fn plan_inputs(cfg: &AppConfig, image_sizes: Vec<Size>, mask: Option<(Size, Option<crate::geometry::Rect>, f64)>, vram_total_mib: Option<u64>) -> PlanInputs {
     // task-038: with an external engine the name stands for the engine box's file (its
@@ -267,25 +302,30 @@ pub fn plan_inputs(cfg: &AppConfig, image_sizes: Vec<Size>, mask: Option<(Size, 
     }
 }
 
-/// The note (if any) when an enlargement falls back to Lanczos instead of the ESRGAN model:
-/// the engine's own capabilities are the arbiter (fresh in the job path; for an external
-/// engine they are the engine box's file list), and the wording names the box that must
-/// change (task-038).
-fn enlargement_note(planned: Option<&str>, engine_has_planned: bool, needs_esrgan: bool, wants_esrgan: bool, external: bool) -> Option<&'static str> {
+/// The note (if any) when an enlargement falls back to Lanczos instead of the ESRGAN
+/// model: the engine's own capabilities are the arbiter (fresh in the job path; for an
+/// external engine they are the engine box's file list), and the wording names the box
+/// that must change (task-038; the listed-but-not-runnable split, task-047).
+fn enlargement_note(planned: Option<&str>, engine_lists_planned: bool, engine_can_run: bool, needs_esrgan: bool, wants_esrgan: bool, external: bool) -> Option<String> {
     if !needs_esrgan {
         return None;
     }
-    if planned.is_some() && !engine_has_planned {
-        return Some(if external {
+    match (planned, engine_lists_planned, engine_can_run) {
+        (Some(_), false, _) => Some(if external {
             "The engine box doesn't have that upscaler (pin it there, see the fresh-box doc); enlarged with Lanczos."
         } else {
+            "The upscaler model is missing (install it in Setup); enlarged with Lanczos."
+        }
+        .to_string()),
+        (Some(_), true, false) => Some(if external {
+            "The engine box has that upscaler, but this build of its engine can't run it (name its upscaler folder in the config, see the fresh-box doc); enlarged with Lanczos."
+        } else {
             "The inference engine cannot run the upscaler (update it in Setup); enlarged with Lanczos."
-        });
+        }
+        .to_string()),
+        (None, _, _) if wants_esrgan => Some("The upscaler model is missing (install it in Setup); enlarged with Lanczos.".to_string()),
+        _ => None,
     }
-    if planned.is_none() && wants_esrgan {
-        return Some("The upscaler model is missing (install it in Setup); enlarged with Lanczos.");
-    }
-    None
 }
 
 impl Engine {
@@ -1567,9 +1607,11 @@ impl Engine {
         self.check_cancel(id)?;
         self.update(id, |j| j.view.status = JobStatus::Preparing);
 
-        // Whether the running server can use the upscaler (an engine older than MoSR lists the
-        // file but cannot run it; an external server may lack --hires-upscalers-dir):
-        // enlargements fall back to Lanczos. Fresh, because the server rescans the folder.
+        // How the upscaler runs on this build of the engine (task-047): as a DGL job on
+        // the current builds (the one-shot endpoint is gone from them), on the one-shot
+        // endpoint on older builds (the bundled Kokon engine). Neither: the enlargement is
+        // a plain resize and the note names what's missing. Fresh, because the server
+        // rescans the folder.
         let client = SdcppClient::new_url(cfg.engine_base_url()).with_api_key(cfg.engine_api_key());
         let caps = client
             .capabilities(Duration::from_secs(5))
@@ -1577,9 +1619,11 @@ impl Engine {
             .ok()
             .or_else(|| self.server.capabilities())
             .unwrap_or_default();
-        let esrgan = plan.upscaler.clone().filter(|n| caps.has_upscaler(n, true));
+        let upscalers_dir = cfg.external_engine().and_then(|e| e.upscalers_dir.clone());
+        let esrgan = pick_upscaler(&caps, client.dgl_available().await, upscalers_dir.as_deref(), plan.upscaler.as_deref());
         let needs_esrgan = plan.upscale.is_some() || plan.output.area() as f64 > plan.content.area() as f64 * 1.21;
-        if let Some(note) = enlargement_note(plan.upscaler.as_deref(), esrgan.is_some(), needs_esrgan, cfg.upscaler_model.trim() != crate::config::LANCZOS, cfg.external_engine().is_some()) {
+        let lists_planned = plan.upscaler.as_deref().is_some_and(|n| caps.has_upscaler(n, false));
+        if let Some(note) = enlargement_note(plan.upscaler.as_deref(), lists_planned, esrgan.is_some(), needs_esrgan, cfg.upscaler_model.trim() != crate::config::LANCZOS, cfg.external_engine().is_some()) {
             self.update(id, |j| j.view.notes.push(note.into()));
         }
         let quick_upscale = plan.upscale.is_some();
@@ -1856,7 +1900,7 @@ impl Engine {
             // Kept when the upscaler enlarges it, so the user can still see and save it.
             let original = target.map(|_| content.clone());
             let how = EnlargeOptions { tile: plan.upscale_tile, blend: cfg.upscale_blend, prescale: cfg.upscale_prescale };
-            let (content, enlarged_with) = self.enlarge(id, &client, content, target, esrgan.as_deref(), how, (i as u32 + 1, count)).await?;
+            let (content, enlarged_with) = self.enlarge(id, &client, content, target, esrgan.as_ref(), how, (i as u32 + 1, count)).await?;
             let original = original.filter(|_| enlarged_with.is_some());
             self.update(id, |j| {
                 j.view.status = JobStatus::Saving;
@@ -2549,14 +2593,14 @@ impl Engine {
     /// enlargement is done; upscaler failures fall back to Lanczos with a note. `image` is
     /// (this image, images in the batch), for the progress.
     #[allow(clippy::too_many_arguments)]
-    async fn enlarge(&self, id: &str, client: &SdcppClient, content: image::RgbaImage, target: Option<Size>, esrgan: Option<&str>, how: EnlargeOptions, image: (u32, u32)) -> AppResult<(image::RgbaImage, Option<String>)> {
+    async fn enlarge(&self, id: &str, client: &SdcppClient, content: image::RgbaImage, target: Option<Size>, esrgan: Option<&UpscalerRun>, how: EnlargeOptions, image: (u32, u32)) -> AppResult<(image::RgbaImage, Option<String>)> {
         let Some(target) = target else { return Ok((content, None)) };
         let size = Size::new(content.width(), content.height());
         let factor = (target.width as f64 / size.width as f64).max(target.height as f64 / size.height as f64);
         if factor <= pipeline::ESRGAN_MIN_FACTOR {
             return Ok((content, None));
         }
-        let Some(name) = esrgan else { return Ok((content, Some("Lanczos".into()))) };
+        let Some(run) = esrgan else { return Ok((content, Some("Lanczos".into()))) };
         self.update(id, |j| {
             j.view.status = JobStatus::Running;
             j.view.stage = Some(BackendStage::Upscaling);
@@ -2565,7 +2609,7 @@ impl Engine {
             j.view.seconds_per_step = None;
         });
         let content = Arc::new(content);
-        let r = self.esrgan_enlarge(id, client, content.clone(), target, name, how).await;
+        let r = self.esrgan_enlarge(id, client, content.clone(), target, run, how).await;
         let r = match r {
             Ok(Some(img)) if how.blend < 1.0 => {
                 let src = content.clone();
@@ -2575,7 +2619,7 @@ impl Engine {
         };
         let content = Arc::try_unwrap(content).unwrap_or_else(|a| (*a).clone());
         match r {
-            Ok(Some(img)) => Ok((img, Some(name.to_string()))),
+            Ok(Some(img)) => Ok((img, Some(run.name.clone()))),
             Ok(None) => Ok((content, None)),
             Err(e) if e.code == ErrorCode::Cancelled => Err(e),
             Err(e) => {
@@ -2586,7 +2630,7 @@ impl Engine {
         }
     }
 
-    async fn esrgan_enlarge(&self, id: &str, client: &SdcppClient, content: Arc<image::RgbaImage>, target: Size, upscaler: &str, how: EnlargeOptions) -> AppResult<Option<image::RgbaImage>> {
+    async fn esrgan_enlarge(&self, id: &str, client: &SdcppClient, content: Arc<image::RgbaImage>, target: Size, run: &UpscalerRun, how: EnlargeOptions) -> AppResult<Option<image::RgbaImage>> {
         // Requests are sized for the x4 model; the server tiles each one at `how.tile` px.
         let size = Size::new(content.width(), content.height());
         let input = if how.prescale { pipeline::prescale_size(size, target, 4) } else { size };
@@ -2602,9 +2646,17 @@ impl Engine {
         for (k, tile) in ep.tiles.iter().enumerate() {
             self.check_cancel(id)?;
             let (inp, t) = (input.clone(), *tile);
-            let png = blocking(move || pipeline::tile_png_b64(&inp, &t)).await?;
-            let resp = client.upscale(&UpscaleRequest { image: png, upscaler: Some(upscaler.to_string()), tile_size: (tile_px > 0).then_some(tile_px), output_format: "png".into() }).await?;
-            let up = blocking(move || imaging::decode_engine_image(&crate::sdcpp::b64_decode(&resp.images[0].b64_json)?, pipeline::ESRGAN_MAX_OUTPUT_SIDE)).await?;
+            let up = match &run.dgl_path {
+                // The current builds' path: the tile rides in the DGL job's source and the
+                // upscaler loads from the door's own folder (task-047).
+                Some(path) => self.dgl_upscale_tile(id, client, &inp, t, path, tile_px).await?,
+                // Older builds (the bundled engine): the one-shot endpoint.
+                None => {
+                    let png = blocking(move || pipeline::tile_png_b64(&inp, &t)).await?;
+                    let resp = client.upscale(&UpscaleRequest { image: png, upscaler: Some(run.name.clone()), tile_size: (tile_px > 0).then_some(tile_px), output_format: "png".into() }).await?;
+                    blocking(move || imaging::decode_engine_image(&crate::sdcpp::b64_decode(&resp.images[0].b64_json)?, pipeline::ESRGAN_MAX_OUTPUT_SIDE)).await?
+                }
+            };
             stitcher.add(tile, &up)?;
             let done = k as u32 + 1;
             let per_tile = started.elapsed().as_secs_f32() / done as f32;
@@ -2614,6 +2666,43 @@ impl Engine {
             });
         }
         Ok(Some(blocking(move || stitcher.finish(&content)).await?))
+    }
+
+    /// One tile as a DGL job on the engine (the current builds' upscale path, task-047):
+    /// the pixels ride in the graph source (the API takes a source string, there is no
+    /// image upload), the upscaler loads from the door's own folder (its DGL file policy
+    /// only reaches its model directories), and the result comes back as encoded media.
+    async fn dgl_upscale_tile(&self, id: &str, client: &SdcppClient, input: &Arc<image::RgbaImage>, tile: pipeline::Tile, path: &str, tile_px: u32) -> AppResult<image::RgbaImage> {
+        let (w, h) = (tile.rect.width, tile.rect.height);
+        let input = input.clone();
+        let rgb = blocking(move || Ok(pipeline::tile_raw_rgb_b64(&input, &tile))).await?;
+        let loader_tile = if tile_px > 0 { tile_px } else { 128 };
+        let graph = pipeline::dgl_upscale_graph(path, loader_tile, w, h, &rgb);
+        let job = client.dgl_submit(&graph).await?;
+        loop {
+            self.check_cancel(id)?;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let j = client.job(&job).await?;
+            match j.status {
+                crate::sdcpp::BackendJobStatus::Completed => {
+                    let media = j
+                        .result
+                        .and_then(|r| r.media.into_iter().next())
+                        .ok_or_else(|| AppError::new(ErrorCode::GenerationFailed, "The upscaler returned no image."))?;
+                    if media.b64_json.is_empty() {
+                        let msg = media.error.map(|v| v.to_string()).unwrap_or_else(|| "no media".into());
+                        return Err(AppError::new(ErrorCode::GenerationFailed, "The upscaler returned no image.").detail(msg));
+                    }
+                    let bytes = crate::sdcpp::b64_decode(&media.b64_json)?;
+                    return blocking(move || imaging::decode_engine_image(&bytes, pipeline::ESRGAN_MAX_OUTPUT_SIDE)).await;
+                }
+                crate::sdcpp::BackendJobStatus::Failed | crate::sdcpp::BackendJobStatus::Cancelled => {
+                    let msg = j.error.map(|e| format!("{} ({})", e.message, e.code)).unwrap_or_else(|| "the DGL job ended without a result".into());
+                    return Err(AppError::new(ErrorCode::GenerationFailed, "The upscaler job failed on the engine.").detail(msg));
+                }
+                _ => {}
+            }
+        }
     }
 
     async fn cancel_running(&self, id: &str, client: &SdcppClient, backend_id: &str) -> AppResult<()> {
@@ -3122,7 +3211,7 @@ mod tests {
         let mut cfg = AppConfig::default();
         cfg.sdcpp_dir = dir.path().join("sdcpp");
         cfg.normalize();
-        cfg.external_engine = Some(crate::config::ExternalEngine { vae_tile_size: None,
+        cfg.external_engine = Some(crate::config::ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:1".into(),
             api_key: String::new(),
             model: "model-a".into(),
@@ -3205,6 +3294,109 @@ mod tests {
         port
     }
 
+    /// The current builds' upscale path (task-047): a DGL jobs API. The submit hands back a
+    /// job id; the first poll says generating, the next hands the tile's raw-pixel literal
+    /// enlarged x2 (nearest) as encoded media. It records the first submitted source and
+    /// the poll count for the assertions.
+    async fn fake_dgl_upscaler() -> (u16, Arc<std::sync::Mutex<(String, Option<String>, u32)>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(std::sync::Mutex::new((String::new(), None, 0u32)));
+        let seen_in = Arc::clone(&seen);
+        tokio::spawn(async move {
+            let mut polls = 0u32;
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut req = Vec::new();
+                let mut buf = [0u8; 65536];
+                let (line, body) = loop {
+                    let n = sock.read(&mut buf).await.unwrap();
+                    req.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&req).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let len = text.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                        if req.len() >= end + 4 + len {
+                            break (text.lines().next().unwrap().to_string(), req[end + 4..end + 4 + len].to_vec());
+                        }
+                    }
+                };
+                let (status, out) = if line.starts_with("POST") {
+                    let v: serde_json::Value = if body.is_empty() { serde_json::json!({}) } else { serde_json::from_slice(&body).unwrap() };
+                    let src = v.get("source").and_then(|s| s.as_str()).unwrap_or_default().to_string();
+                    // The graph's inputs: the tile's shape and its raw-RGB literal.
+                    let s = src.find("shape = [").map(|i| i + "shape = [".len()).unwrap();
+                    let e = src[s..].find(']').unwrap();
+                    let n: Vec<u32> = src[s..s + e].split(',').map(|x| x.trim().parse().unwrap()).collect();
+                    let (w, h) = (n[1], n[2]);
+                    let s = src.find("data = \"").map(|i| i + "data = \"" .len()).unwrap();
+                    let e = src[s..].find('"').unwrap();
+                    let raw = crate::sdcpp::b64_decode(&src[s..s + e]).unwrap();
+                    let mut img = image::RgbaImage::new(w, h);
+                    for (i, px) in img.pixels_mut().enumerate() {
+                        let b = &raw[i * 3..i * 3 + 3];
+                        *px = image::Rgba([b[0], b[1], b[2], 255]);
+                    }
+                    let up = image::DynamicImage::ImageRgba8(img).resize_exact(w * 2, h * 2, image::imageops::FilterType::Nearest).to_rgba8();
+                    let mut png = std::io::Cursor::new(Vec::new());
+                    up.write_to(&mut png, image::ImageFormat::Png).unwrap();
+                    let png = crate::sdcpp::b64(png.get_ref());
+                    {
+                        let mut m = seen_in.lock().unwrap();
+                        if m.0.is_empty() {
+                            m.0 = src;
+                        }
+                        m.1 = Some(png);
+                    }
+                    ("202 Accepted".to_string(), serde_json::json!({ "id": "dj-1" }).to_string())
+                } else {
+                    polls += 1;
+                    let media = {
+                        let mut m = seen_in.lock().unwrap();
+                        m.2 = polls;
+                        m.1.clone().unwrap_or_default()
+                    };
+                    if polls > 1 {
+                        let out = serde_json::json!({
+                            "id": "dj-1",
+                            "status": "completed",
+                            "result": { "type": "dict", "outputs": [], "media": [{ "name": "image", "mime_type": "image/png", "b64_json": media }] }
+                        })
+                        .to_string();
+                        ("200 OK".to_string(), out)
+                    } else {
+                        ("200 OK".to_string(), serde_json::json!({ "id": "dj-1", "status": "generating" }).to_string())
+                    }
+                };
+                let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", out.len());
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(out.as_bytes()).await;
+            }
+        });
+        (port, seen)
+    }
+
+    #[tokio::test]
+    async fn dgl_upscale_rides_the_graph_and_stitches() {
+        let dir = tempfile::tempdir().unwrap();
+        let _cfg = use_config_dir(&dir.path().join("cfg"));
+        let mut cfg = AppConfig::default();
+        cfg.sdcpp_dir = dir.path().join("sdcpp");
+        cfg.normalize();
+        let e = Engine::new(cfg, dir.path()).unwrap();
+        let id = e.submit(GenerationRequest { prompt: "a long strip".into(), ..Default::default() }, None).unwrap().id;
+        let (port, seen) = fake_dgl_upscaler().await;
+        let client = SdcppClient::new(port);
+        // The current builds' route: the model file on the engine box, one DGL job per tile.
+        let how = EnlargeOptions { tile: 0, blend: 1.0, prescale: false };
+        let (img, with) = e.enlarge(&id, &client, image::RgbaImage::from_pixel(4200, 40, image::Rgba([90, 120, 200, 255])), Some(Size::new(16800, 160)), Some(&UpscalerRun { name: "4x".into(), dgl_path: Some("/home/p/ml/models/sd-cpp/upscalers/4xNomos2_hq_mosr.pth".into()) }), how, (2, 3)).await.unwrap();
+        assert_eq!((img.width(), with.as_deref()), (8400, Some("4x")), "stitched from the DGL answers");
+        let (src, _media, polls) = seen.lock().unwrap().clone();
+        assert!(src.starts_with("# version: 0.0.0\nfn main() {"), "{}", &src[..80.min(src.len())]);
+        assert!(src.contains("shape = [3, 1422, 40]"), "the first tile's raw-pixel literal (the axis balances into three equal tiles)");
+        assert!(src.contains(r#"load_upscaler("/home/p/ml/models/sd-cpp/upscalers/4xNomos2_hq_mosr.pth", tile_size = 128)"#), "the door's own upscaler file");
+        assert_eq!(polls, 4, "the first poll of each tile is generating; one extra only for the first tile");
+    }
+
     #[tokio::test]
     async fn upscaling_reports_its_tiles_as_steps() {
         let dir = tempfile::tempdir().unwrap();
@@ -3219,7 +3411,7 @@ mod tests {
         let content = image::RgbaImage::from_pixel(4200, 40, image::Rgba([90, 120, 200, 255]));
         let how = EnlargeOptions { tile: 0, blend: 1.0, prescale: false };
         let client = SdcppClient::new(fake_upscaler().await);
-        let (img, with) = e.enlarge(&id, &client, content, Some(Size::new(16800, 160)), Some("4x"), how, (2, 3)).await.unwrap();
+        let (img, with) = e.enlarge(&id, &client, content, Some(Size::new(16800, 160)), Some(&UpscalerRun { name: "4x".into(), dgl_path: None }), how, (2, 3)).await.unwrap();
         assert_eq!((img.width(), with.as_deref()), (8400, Some("4x")), "stitched from the x2 answers");
         let mut steps = Vec::new();
         while let Ok(ev) = events.try_recv() {
@@ -3410,7 +3602,7 @@ mod tests {
         cfg.normalize();
         // BFL model: its prompts come from the committed bundle, named by a fake external
         // pipeline (the gateway in the cfg is unused by this call).
-        cfg.external_engine = Some(crate::config::ExternalEngine { vae_tile_size: None,
+        cfg.external_engine = Some(crate::config::ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:9".into(),
             api_key: String::new(),
             model: "kokon-klein".into(),
@@ -3680,7 +3872,7 @@ mod tests {
         let mut cfg = AppConfig::default();
         cfg.sdcpp_dir = dir.path().to_path_buf();
         cfg.upscaler_model = "4x_NMKD-Superscale-SP_178000_G".into();
-        cfg.external_engine = Some(crate::config::ExternalEngine { vae_tile_size: None,
+        cfg.external_engine = Some(crate::config::ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: String::new(),
             model: "m".into(),
@@ -3703,26 +3895,61 @@ mod tests {
     #[test]
     fn enlargement_notes_name_the_right_box() {
         // The engine can run it: no note.
-        assert_eq!(enlargement_note(Some("4x_NMKD-Superscale-SP_178000_G"), true, true, true, false), None);
+        assert_eq!(enlargement_note(Some("4x_NMKD-Superscale-SP_178000_G"), true, true, true, true, false).as_deref(), None);
         // Bundled box, engine too old for the model: an update note.
         assert_eq!(
-            enlargement_note(Some("4xNomos2_hq_mosr"), false, true, true, false),
+            enlargement_note(Some("4xNomos2_hq_mosr"), true, false, true, true, false).as_deref(),
             Some("The inference engine cannot run the upscaler (update it in Setup); enlarged with Lanczos.")
+        );
+        // Split box on a current build, the upscaler folder not named in the config
+        // (task-047: the build runs it as a DGL job and the door's file policy only
+        // reaches its model directories, so the folder must be named).
+        assert_eq!(
+            enlargement_note(Some("4xNomos2_hq_mosr"), true, false, true, true, true).as_deref(),
+            Some("The engine box has that upscaler, but this build of its engine can't run it (name its upscaler folder in the config, see the fresh-box doc); enlarged with Lanczos.")
         );
         // Split box, the engine box lacks the model: a pin-it-there note (task-038, the
         // 2026-11-23 job that fell back to Lanczos on this very box).
         assert_eq!(
-            enlargement_note(Some("4x-UltraSharp"), false, true, true, true),
+            enlargement_note(Some("4x-UltraSharp"), false, false, true, true, true).as_deref(),
             Some("The engine box doesn't have that upscaler (pin it there, see the fresh-box doc); enlarged with Lanczos.")
         );
         // Bundled box, file not installed: an install note.
         assert_eq!(
-            enlargement_note(None, false, true, true, false),
+            enlargement_note(None, false, false, true, true, false).as_deref(),
             Some("The upscaler model is missing (install it in Setup); enlarged with Lanczos.")
         );
         // The user chose a plain resize: no note, and no enlargement at all.
-        assert_eq!(enlargement_note(None, false, true, false, false), None);
-        assert_eq!(enlargement_note(Some("x"), false, false, true, false), None);
+        assert_eq!(enlargement_note(None, false, false, true, false, false).as_deref(), None);
+        assert_eq!(enlargement_note(Some("x"), false, false, false, true, false).as_deref(), None);
+    }
+
+    #[test]
+    fn pick_upscaler_routes_by_the_build() {
+        let mut caps = crate::sdcpp::Capabilities::default();
+        caps.upscalers = vec![crate::sdcpp::CapUpscaler { name: "4x".into(), model: true, image_upscale: false }];
+        // A current build (DGL jobs, no one-shot) with the folder named: a DGL job.
+        assert_eq!(
+            pick_upscaler(&caps, true, Some("/home/p/ml/models/sd-cpp/upscalers"), Some("4x")),
+            Some(UpscalerRun { name: "4x".into(), dgl_path: Some("/home/p/ml/models/sd-cpp/upscalers/4x.pth".into()) })
+        );
+        // The trailing slash of a hand-written folder is normalized away.
+        assert_eq!(
+            pick_upscaler(&caps, true, Some("/u/"), Some("4x")),
+            Some(UpscalerRun { name: "4x".into(), dgl_path: Some("/u/4x.pth".into()) })
+        );
+        // A current build without the folder named: the door can't reach the file; nothing runs.
+        assert_eq!(pick_upscaler(&caps, true, None, Some("4x")), None);
+        // An older build (no DGL jobs, one-shot endpoint present): the endpoint.
+        let mut old = caps.clone();
+        old.upscale = true;
+        assert_eq!(
+            pick_upscaler(&old, false, None, Some("4x")),
+            Some(UpscalerRun { name: "4x".into(), dgl_path: None })
+        );
+        // A model the door doesn't carry, and no model at all.
+        assert_eq!(pick_upscaler(&caps, true, Some("/u"), Some("9x")), None);
+        assert_eq!(pick_upscaler(&caps, true, Some("/u"), None), None);
     }
 
     fn test_record(id: &str, seed: i64, file_path: &str) -> GenerationRecord {
@@ -3915,7 +4142,7 @@ mod tests {
     fn vlm_cfg(cfg: AppConfig, entrypoint: &str) -> AppConfig {
         use crate::config::{ExternalEngine, VlmEndpoint};
         let mut cfg = cfg;
-        cfg.external_engine = Some(ExternalEngine { vae_tile_size: None,
+        cfg.external_engine = Some(ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: String::new(),
             model: "kokon-klein".into(),
