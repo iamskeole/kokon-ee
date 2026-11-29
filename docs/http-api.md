@@ -83,6 +83,13 @@ The engine itself is a stock `sd-server` (stable-diffusion.cpp) on the box's gat
 service never owns its process. A job that outlives the gateway (the engine is evicted or
 reloaded) fails plainly after a short grace.
 
+Jobs run one at a time, on **the pipeline they were submitted with**: the active external
+engine (`/models/switch`) at submit time — its model, its doors, its prompt bundle and its
+size row. A later switch changes only what *subsequent* submits pick up; a job already in
+the queue keeps its own (task-050), and the job's `model` field (the gateway's model id)
+says which one that is — the queue's UI shows it. The box's other settings (VRAM, upscaler,
+LoRAs) apply as they are when the job starts.
+
 ## The lab (segment and matte)
 
 The lab's models run on the box (in-process, or through the `kokon-vision` door behind the
@@ -160,7 +167,7 @@ is a result (`"kind": "gen"`, `genId`) or an imported image (`"kind": "input"`, 
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/models/switch` | Switch the active model: the full external-engine body of the picker entry — `{"gateway", "apiKey", "model", "modelName", "sample", "vlm"?, "vlmVision"?, "promptBundle"}` (a bare `{"model": …}` is rejected, 042) |
+| POST | `/models/switch` | Switch the active model: the full external-engine body of the picker entry — `{"gateway", "apiKey", "model", "modelName", "sample", "vlm"?, "vlmVision"?, "promptBundle"}` (a bare `{"model": …}` is rejected, 042). Jobs already queued are not moved: each job runs the pipeline it was submitted with (050) |
 | GET | `/upscalers` | The upscalers the engine offers and which one is active |
 | GET, POST | `/loras` | List LoRAs; add one from a path on this box: `{"path": "..."}` (copied into the LoRA folder) |
 | PATCH, DELETE | `/loras/{id}` | Update or remove a LoRA |

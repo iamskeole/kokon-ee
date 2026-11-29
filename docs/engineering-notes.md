@@ -77,7 +77,10 @@ adopts it and never owns it (`config.json`'s `externalEngine` block):
   the engine runs, and each entry may carry `sample` overrides (steps, cfg, sampler) that apply
   to the jobs it starts. Switching is `POST /api/v1/models/switch` with the chosen entry: only
   the config changes; the gateway is first touched when work needs the model, which evicts the
-  current tenant and waits out the load, shown in the usual loading state.
+  current tenant and waits out the load, shown in the usual loading state. A job already in the
+  queue is not moved: each job pins the active entry at submit time (task-050 — the model, its
+  doors, its bundle, its size row), so a mid-queue switch only changes what the *next* submit
+  picks up, and the job's `model` field says which entry it runs on.
 - The engine's capabilities are only learned while it runs (asking the gateway about it would
   load it). Each adoption is remembered per model id (`external-caps.json` in the data folder)
   and restored when the service starts, so the UI can report what the model supports — e.g.
