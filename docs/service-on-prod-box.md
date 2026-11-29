@@ -256,8 +256,18 @@ with exactly two changes:
 - `multiUser: false` — the family box runs one shared password, no
   named accounts.
 
+One inherited key deserves its own line: `externalEngine.upscalersDir`
+(task-047/051) — the accelerator's upscaler folder, **as a path on the
+accelerator**, because the upscaler runs there as a DGL job on the door
+and the door's file policy only reaches its own model directories. A
+service config that names no folder falls back to Lanczos for every
+enlargement (with the note that says so) even when the engine box has
+the models. If the accelerator's config lacks the key when you seed,
+add it (the accelerator's doors' boot scripts name the same folder as
+their `--hires-upscalers-dir`).
+
 The file on disk may carry an older `schemaVersion` (16 when seeded);
-the service migrates on load and re-saves in the current schema (18) on
+the service migrates on load and re-saves in the current schema (20) on
 the first config change. The gateway key is the same 48-char key the
 accelerator's other clients carry (it lives mode-600 on both boxes; it
 never appears in this doc).
