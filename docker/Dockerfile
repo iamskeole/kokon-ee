@@ -6,7 +6,7 @@
 #
 #   docker build -f docker/Dockerfile -t kokon-service .
 
-# The ONNX Runtime (AI watermark, stickers) is built with GCC 13 and links against its libstdc++
+# The ONNX Runtime (the lab's models) is built with GCC 13 and links against its libstdc++
 # (GLIBCXX_3.4.32), which Ubuntu 22.04 (glibc 2.35, the runtime base) does not have. This stage
 # fetches the GCC 13 static libstdc++ from Ubuntu 24.04's *main* repos (24.04 ships GCC 13;
 # the ubuntu-toolchain-r PPA that used to serve it for 22.04 lives on Launchpad and flakes with
