@@ -623,7 +623,7 @@ The running service picks it up within a few seconds without a restart (the
 clean-slate setup on the reference host, 2026-11-23); every browser then signs
 in with it, and it changes the same way.
 
-The container's `/config/config.json` (schema 19) is the external-engine
+The container's `/config/config.json` (schema 20) is the external-engine
 configuration: the service's `externalEngine` points at the **gateway**
 (`http://127.0.0.1:8081/upstream` — alias, not port) and **presents the box
 key** (`externalEngine.apiKey`; a VLM entrypoint that names no key of its own
@@ -684,8 +684,13 @@ blind, a model row's `measuredPeakMib` exempts that model from the 16
 GB-era token budget (engineering notes, "Resolution and upscaling
 policy"), and the door's declared `/capabilities` limits clamp the plan's
 maximum side before a job is sent — the operator sized their door, and the
-job's notes say so when the clamp binds. A cold door, or one that reports
-no limits, is planned from the model row exactly as before.
+job's notes say so when the clamp binds. Upscalers on the current build
+run as DGL jobs on the door (task-047): `externalEngine.upscalersDir`
+names the door's own `--hires-upscalers-dir` folder (the door's DGL file
+policy only reaches its model directories), and an enlargement without a
+named folder falls back to Lanczos with a note that says why. A cold
+door, or one that reports no limits, is planned from the model row exactly
+as before.
 
 The lab's two models (click-to-select **MobileSAM**, matte
 **BiRefNet-lite**) run on a **ladder** the service walks per request

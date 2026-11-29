@@ -180,6 +180,19 @@ single box (service and engine on the same machine) the service keeps and downlo
 its own sdcpp folder and offers them the same way. `upscaleBlend` mixes the result with
 Lanczos; `upscalePrescale` shrinks the input so x4 lands ~1.41x the target.
 
+**How the engine runs them (task-047):** the current stock builds (52491bd and up) removed the
+one-shot `/sdcpp/v1/upscale` route in the build's #2404 refactor and run upscaling as a **DGL
+job** (`POST /sdcpp/v1/dgl/jobs`): the service inlines the tile as a raw-pixel literal in the
+graph's source string, names the upscaler file, and decodes the job's encoded media when it
+completes. The door's DGL file policy only reaches the model directories the door itself
+registers (`--hires-upscalers-dir` among them), so on a split box the config names that folder
+(`externalEngine.upscalersDir`, schema 20) and the file is its entry's name + `.pth`. Older
+builds (the bundled Kokon engine) still run the one-shot endpoint; `pick_upscaler` chooses per
+build, and the Lanczos fallback stays with a note that names what's missing (the new
+listed-but-not-runnable case: the door has the model but the build can't run it without the
+folder named). The `factor` argument is deliberately not sent: the model's native scale (4x)
+applies and a mismatched factor would only be a warning.
+
 MoSR by Philip Hofmann (CC BY 4.0), 17 MB: ported into stable-diffusion.cpp and merged
 upstream (PR #2128), so every stock engine since `master-964` carries it. Tile size per
 request (`planner::upscale_tile`): 768 px with ≥ 14 GiB of planning memory, 256 px below;

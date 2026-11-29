@@ -45,6 +45,29 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
   290148d upscaler-door variant and an upstream PR (re-adding the one-shot endpoint) remain
   the fallbacks if DGL turns out infeasible — owner's call at that point.
 
+- **D-047-2 (implementation, 2026-11-29):** the open questions resolved against the box's
+  build (52491bd, re-verified in the checkout):
+  - **Result delivery:** the DGL job result is `{type, outputs, media}`; each dict value of
+    the script's return root that is an `image::encode` dict becomes a `media` entry
+    `{name, mime_type, b64_json}` — inline up to 64 MiB (`describe_dgl_media`), an
+    `error` instead above. No file paths, no upload: the input rides in the source as a
+    `tensor::literal(dtype = "u8", shape = [3, w, h], data = "<b64 raw RGB, row-major, alpha
+    dropped>")`. `sdcpp.rs::dgl_submit` + `JobResult.media` carry it.
+  - **File policy:** `allowed_dgl_path` accepts a model file when its resolved parent is a
+    registered model directory — `--hires-upscalers-dir` is one, so the
+    door's own upscaler folder is reachable; the box names it in the config
+    (`externalEngine.upscalersDir`, schema 20) and the file is its entry's name + `.pth`.
+  - **Output size:** the `upscale` node applies the model's native scale (4x) only — an
+    explicit `factor` argument is cross-checked and warns, not honored; there is no output
+    size. The service keeps its existing stitch-then-resize flow (`Stitcher`), so
+    non-integer real-world factors (1.2–1.8× enlargements) are unchanged: the model runs
+    x4 on the tiles, the result is resized to the exact target as before.
+  - **The gate:** `pick_upscaler` — the door lists the model (current caps shape,
+    `model: true`) AND (the build advertises `dgl/jobs` with the folder named → DGL job;
+    or the build reports the one-shot `upscale` → older builds, the bundled engine). The
+    dead `image_upscale` flag no longer decides; the listed-but-not-runnable case gets its
+    own note (fresh-box doc names the folder).
+
 ## acceptance criteria
 
 - [ ] A DGL ESRGAN job runs on the current doors on this box (measured in a window;
@@ -57,8 +80,5 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
 
 ## blockers
 
-None. Open questions for the session: how dgl/jobs delivers the result image; whether the
-door's DGL file-access policy reaches the `--hires-upscalers-dir` files (the `upscale.dgl`
-`model_path` must resolve for the door process); whether the template's `upscale` node takes
-an explicit output size (the service enlarges at non-integer factors, not only 4×). All four
-doors run 52491bd, so all four should work if one does.
+None. The window needs this session on qwen-direct first (the H3 door cannot share the
+24 GB card with vllm, which serves this session — the protocol's yield rule).
