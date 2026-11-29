@@ -155,7 +155,7 @@ export function toggleLora(c: Pick<Composer, "loras">, all: LoraItem[], id: stri
 }
 
 /** Advanced settings a new chat starts with: everything kept except Reference detail, which
- * every chat starts at the standard 1 MP. */
+ * every chat starts at automatic (Full when it costs the render nothing, task-052). */
 function newChatAdvanced(a: Advanced | undefined): Advanced {
   const { reference_detail: _, ...rest } = a ?? {};
   return rest;

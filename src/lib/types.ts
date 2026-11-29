@@ -32,12 +32,12 @@ export interface Advanced {
   vae_tiling?: boolean | null;
   /** Keep a HEIC source's HDR gain map (Ultra HDR JPEG); null = on. */
   hdr?: boolean | null;
-  /** Size of edit/combine sources given to the model; null = standard (1 MP). */
+  /** How large edit/combine/inpaint sources are given to the model; null = automatic (Full when it costs the render nothing, task-052). Session-only. */
   reference_detail?: ReferenceDetail | null;
 }
 
-/** "standard": sources at most 1 MP, so the output renders larger; "full": up to the output's size. */
-export type ReferenceDetail = "standard" | "full";
+/** "auto": per job (Full if it costs the render nothing, 1 MP if it does); "standard": sources at most 1 MP; "full": up to the output's size. */
+export type ReferenceDetail = "auto" | "standard" | "full";
 
 export interface GenerationRequest {
   prompt: string;
@@ -114,7 +114,7 @@ export interface Plan {
   /** Upscaler tile size in px (0 in plans of older versions). */
   upscale_tile?: number;
   upscale: { method: UpscaleMethod; source: Size } | null;
-  /** Edits and combines only (absent in older records). */
+  /** Reference size policy this job uses — the resolved value (auto is resolved by the planner before the plan exists, task-052); edits and combines only, absent in older records. */
   reference_detail?: ReferenceDetail | null;
 }
 

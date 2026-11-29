@@ -84,16 +84,17 @@ export function AdvancedPanel({ plan }: { plan: Plan | null }) {
 
       {plan?.reference_detail && (
         <div className="field">
-          <span title="The source images share the GPU budget with the image being drawn. 1 MP leaves more of it for the result, which renders larger and faster; Full gives the model finer source detail but halves the result's size. New chats start at 1 MP.">
-            Reference detail
+          <span title="The source images share the GPU budget with the image being drawn. Auto (the default) gives the model the full source when the card's budget allows it, otherwise a 1 MP copy. 1 MP leaves more of it for the result, which renders larger and faster; Full gives the model finer source detail but can halve the result's size. New chats start at Auto.">
+            Reference detail{a.reference_detail == null && plan.reference_detail ? ` (${plan.reference_detail === "full" ? "Full" : "1 MP"} now)` : ""}
           </span>
           <Seg<ReferenceDetail>
-            value={a.reference_detail ?? "standard"}
+            value={a.reference_detail ?? "auto"}
             options={[
+              { value: "auto", label: "Auto" },
               { value: "standard", label: "1 MP" },
               { value: "full", label: "Full" },
             ]}
-            onChange={(v) => setA({ reference_detail: v === "standard" ? null : v })}
+            onChange={(v) => setA({ reference_detail: v === "auto" ? null : v })}
           />
         </div>
       )}
