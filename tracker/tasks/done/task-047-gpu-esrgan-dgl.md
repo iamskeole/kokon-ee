@@ -107,14 +107,19 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
   Durable path: a small upstream PR to `leejet/stable-diffusion.cpp` moving the two
   enrichment steps before the `workspace_file_access = policy` snapshot (owner to file it;
   the box flag then becomes a harmless duplicate until the doors are rebuilt on the fix).
-- **D-047-4a (PR material, 2026-11-29)** — the PR is drafted for the owner to file. The
-  repo was renamed `leejet/stable-diffusion.cpp` → `leejet/ggml` (same content; GitHub
-  redirects), and the gap is **still present on current master** (`3d0df00`, 21 commits past
-  our `52491bd`; the two later `async_jobs.cpp` commits, #2442/#2444, only changed the output
-  root computation). The fix is a one-statement move: the `workspace_file_access = policy`
-  snapshot goes *after* the three enrichment steps. Safe because the only other readers of
-  the snapshot read `.output` (the media view endpoint, `main.cpp:157`, `routes_sdcpp.cpp:354`),
-  which is initialised identically either way. Patch (against `3d0df00`,
+- **D-047-4a (PR material, 2026-11-29 — filed as draft #2466)** — **PR open:
+  [`leejet/stable-diffusion.cpp#2466`](https://github.com/leejet/stable-diffusion.cpp/pull/2466)** (draft,
+  branch `iamskeole/stable-diffusion.cpp:fix-dgl-file-policy-snapshot`, commit `f7361d4`).
+  Repo note (corrected after the filing): `leejet/stable-diffusion.cpp` and `leejet/ggml` are
+  **two separate repos** (the app, and the ggml tensor library it sits on) — for a short window
+  today GitHub served the app URL as a redirect to `ggml` while the author swapped names, which
+  is how this pair looked like one renamed repo; the names are back (app =
+  `stable-diffusion.cpp`, our box `origin`). The gap is **still present on current master**
+  (`3d0df00`, 21 commits past our `52491bd`; the two later `async_jobs.cpp` commits, #2442/#2444,
+  only changed the output root computation). The fix is a one-statement move: the
+  `workspace_file_access = policy` snapshot goes *after* the three enrichment steps. Safe because
+  the only other readers of the snapshot read `.output` (the media view endpoint, `main.cpp:157`,
+  `routes_sdcpp.cpp:354`), which is initialised identically either way. Patch (against `3d0df00`,
   `examples/server/async_jobs.cpp`):
 
   ```diff
@@ -142,7 +147,11 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
   contexts allow the same paths; the media view endpoint only reads `.output` from the snapshot,
   which is unchanged." Evidence if asked: our box hit it on `52491bd` (DGL upscale job denied
   the `--hires-upscalers-dir` file; naming the folder as an extra `--model-dir` fixed it, since
-  `get_model_roots` runs before the snapshot), and the box-side stopgap rides on that.
+  `get_model_roots` runs before the snapshot), and the box-side stopgap rides on that. The PR
+  title/body above were used verbatim for #2466. (Filing detour, if it matters: a stale
+  pre-history-rewrite `iamskeole/ggml` fork and a GitHub fork-endpoint move, `/fork` → `/forks`,
+  had to be worked around; the owner deleted the stale fork on request — its 15 branches are
+  preserved in the private `iamskeole/ggml-branch-archive`.)
 
 ## acceptance criteria
 
@@ -157,7 +166,7 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
 
 ## blockers
 
-None — done. Remaining follow-up (owner): file the upstream `leejet/ggml` PR per D-047-4a
-(the patch and the PR text are in that entry) and rebuild the doors on it when it lands (the
-`--model-dir` stopgap then becomes a harmless duplicate); the live end-to-end through the
-service runs with the post-048/049 image build.
+None — done. Remaining follow-up (owner): the upstream PR is open as **draft
+`leejet/stable-diffusion.cpp#2466`** (D-047-4a) — when it lands, update the box checkout and
+rebuild the four image doors (the `--model-dir` stopgap then becomes a harmless duplicate);
+the live end-to-end through the service runs with the post-048/049 image build.
