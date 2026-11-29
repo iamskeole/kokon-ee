@@ -1,6 +1,6 @@
 //! The C23 number parsers glibc 2.38 and 2.39 added, for glibc 2.35 (Ubuntu 22.04, which the .deb,
-//! .rpm and Docker image are built on and run on). The ONNX Runtime `ort` downloads for Linux (AI
-//! watermark, fast stickers) was compiled against glibc 2.38+, where `strtol` and friends become
+//! .rpm and Docker image are built on and run on). The ONNX Runtime `ort` downloads for Linux (the
+//! lab's models) were compiled against glibc 2.38+, where `strtol` and friends become
 //! `__isoc23_strtol` etc.: linking it on 22.04 failed with exactly these undefined (0.12.0,
 //! 2026-11-04). The GCC 13 libstdc++ the image's build stage carries (Ubuntu 24.04's, glibc 2.39 —
 //! docker/Dockerfile) additionally references `__isoc23_strtoul` (2026-11-23, the ubuntu-toolchain-r

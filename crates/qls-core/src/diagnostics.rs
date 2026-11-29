@@ -433,16 +433,6 @@ pub fn setup_checks(cfg: &AppConfig, _server_ok: Option<bool>) -> SetupReport {
             "not downloaded (Settings → Lab)".into()
         },
     });
-    checks.push(Check {
-        id: "watermark",
-        label: "AI watermark (TrustMark)".into(),
-        ok: crate::watermark::installed(&d),
-        detail: if crate::watermark::installed(&d) {
-            "installed".into()
-        } else {
-            "not downloaded (Settings → Lab)".into()
-        },
-    });
     let ready = checks.iter().all(|c| c.ok);
     SetupReport { ready, checks, devices: vec![], backend_version: None }
 }

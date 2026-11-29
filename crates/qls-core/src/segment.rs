@@ -500,7 +500,7 @@ impl Sam {
         let outputs = s.dec.run_with_options(inputs, &opts).map_err(ort_err)?;
         // `try_extract_tensor` yields a *view* into the session's memory, not a copy: take
         // the data out before any further work on the session, as the other consumers of
-        // this runtime do (watermark, matting).
+        // this runtime do (the sticker's matting, the selection model's sibling session).
         let (m_shape, m_view) = outputs[i_masks].try_extract_tensor::<f32>().map_err(ort_err)?;
         let m_data: Vec<f32> = m_view.to_vec();
         let k = *m_shape.iter().nth(1).unwrap_or(&4) as usize;

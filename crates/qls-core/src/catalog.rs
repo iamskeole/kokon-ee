@@ -1,5 +1,5 @@
-//! The files this service pins: the upscaler models the engine box loads, the lab's models
-//! and the AI watermark (the lab ones in `matting.rs`, the watermark in `watermark/`).
+//! The files this service pins: the upscaler models the engine box loads and the lab's models
+//! (in `matting.rs` and `segment.rs`).
 //!
 //! Every file is pinned by URL, size and SHA-256. If a link moves, the download reports it
 //! and asks the user to fetch the file by hand from `page` and to open an issue at [`ISSUES_URL`].
@@ -132,39 +132,6 @@ pub const UPSCALER: Download = Download {
     size: 17_213_494,
     sha256: "c60dbfc7e6f7d27e03517d1bec3f3cbd16e8cd4288eefd1358952f73f8497ddc",
     dest: "models/upscalers/4xNomos2_hq_mosr.pth",
-    provides: &[],
-    engine_tag: None,
-};
-
-/// Adobe TrustMark, variant P (MIT code and weights): the invisible AI watermark every result
-/// gets (watermark.rs; AI Act Art. 50(2), with the XMP of provenance.rs). Bundled with the app
-/// like the upscaler (copied into place at start) so marking never waits for a download; Adobe's
-/// model host is the fallback. Pinned by size and SHA-256 (downloaded 2026-11-04).
-pub const TRUSTMARK_P_ENCODER: Download = Download {
-    id: "trustmark_p_encoder",
-    label: "TrustMark P encoder (AI watermark)",
-    kind: FileKind::Model,
-    url: "https://cai-watermark.adobe.net/watermarking/trustmark-models/encoder_P.onnx",
-    fallback_urls: &[],
-    page: "https://github.com/adobe/trustmark",
-    size: 17_312_208,
-    sha256: "053441c9c9f05fc158ccba71c610d9d58fcd2c82d1912bf0ffcee988cf2f74c8",
-    dest: "models/watermark/encoder_P.onnx",
-    provides: &[],
-    engine_tag: None,
-};
-
-/// The TrustMark P decoder: reads the watermark (skip an image already marked, "Check an image").
-pub const TRUSTMARK_P_DECODER: Download = Download {
-    id: "trustmark_p_decoder",
-    label: "TrustMark P decoder (AI watermark check)",
-    kind: FileKind::Model,
-    url: "https://cai-watermark.adobe.net/watermarking/trustmark-models/decoder_P.onnx",
-    fallback_urls: &[],
-    page: "https://github.com/adobe/trustmark",
-    size: 47_400_467,
-    sha256: "be6d7c33f8a7b376f179e75f3f7c58ff816a9ac7bb6d37fd0a729a635f624c35",
-    dest: "models/watermark/decoder_P.onnx",
     provides: &[],
     engine_tag: None,
 };

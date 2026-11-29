@@ -107,10 +107,6 @@ pub struct GenerationRecord {
     /// ownership; this copy is for display and PNG provenance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
-    /// The IPTC Digital Source Type when it is not the one of its mode (provenance.rs): an upscale
-    /// or a LUT of an imported image that was already AI-made stays marked as AI-made.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_type: Option<String>,
 }
 
 /// A named account (multi-user): `name` is the identity — what a browser signs in with and the
@@ -810,7 +806,6 @@ mod tests {
             pipeline: None,
             hidden: false,
             user: None,
-            source_type: None,
         }
     }
 

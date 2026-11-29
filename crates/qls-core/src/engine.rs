@@ -511,43 +511,6 @@ impl Engine {
         cfg.loras.iter().map(|l| LoraView { available: lora::entry_path(&cfg, l).is_file(), entry: l.clone() }).collect()
     }
 
-    /// Copies the upscaler shipped with the app into the configured folder when it is missing
-    /// there (new install, another folder chosen). Failures leave it to the setup download.
-    /// The invisible AI watermark (watermark.rs) in a result's pixels when it is AI-made
-    /// (provenance::is_ai). An upscale or LUT of an import becomes AI-made when the import declared
-    /// it (XMP or C2PA: kept, the Code of Practice's Measure 1.2) or still carries Kokon's mark.
-    /// Never fails the job: without the model the file keeps its XMP and a note says so.
-    pub(crate) fn mark<'a>(&self, img: &'a image::RgbaImage, rec: &mut GenerationRecord, inputs: &[InputRecord]) -> std::borrow::Cow<'a, image::RgbaImage> {
-        use std::borrow::Cow;
-        let dir = self.config().sdcpp_dir;
-        // An upscale or LUT changes no content: it is what its parent was (a LUT of a LUT of a
-        // camera photo is no more AI-made than the photo).
-        if matches!(rec.mode.as_str(), "upscale" | "lut")
-            && rec.source_type.is_none()
-            && let Some(parent) = rec.parent_id.as_deref().and_then(|p| self.gen_store(p).get_generation(p).ok())
-        {
-            rec.source_type = Some(crate::provenance::source_type(&parent).into());
-        }
-        if !crate::provenance::is_ai(rec) {
-            let declared = inputs.iter().find_map(|i| std::fs::read(&i.path).ok().and_then(|b| crate::provenance::declared_ai_type(&b)));
-            let kokon = || crate::watermark::detect(&dir, img).ok().flatten().is_some_and(|f| f.kokon);
-            match declared {
-                Some(t) => rec.source_type = Some(t.into()),
-                None if kokon() => rec.source_type = Some(crate::provenance::AI_TYPES[1].into()),
-                None => return Cow::Borrowed(img),
-            }
-        }
-        match crate::watermark::embed(&dir, img) {
-            Ok(Some(m)) => Cow::Owned(m),
-            Ok(None) => Cow::Borrowed(img),
-            Err(e) => {
-                tracing::warn!("no AI watermark on {}: {} {:?}", rec.id, e.message, e.detail);
-                rec.notes.push("The invisible AI watermark could not be added (its model is missing or failed); the file's metadata still marks it as made with AI.".into());
-                Cow::Borrowed(img)
-            }
-        }
-    }
-
     /// The store holding generation `id`: the gallery, or the private-mode store.
     pub fn gen_store(&self, id: &str) -> &Arc<Store> {
         if self.store.get_generation(id).is_err() && self.private_store.get_generation(id).is_ok() { &self.private_store } else { &self.store }
@@ -1256,13 +1219,10 @@ impl Engine {
             }),
             pipeline: None,
             hidden: false,
-            source_type: None,
         };
-        let marked = self.mark(&out, &mut rec, std::slice::from_ref(&input));
-        let out: &image::RgbaImage = &marked;
         rec.duration_ms = started.elapsed().as_millis() as u64;
-        write_atomic(&file, &encode_output(out, format, &rec, img.icc_profile.as_deref())?)?;
-        if let Ok(j) = imaging::encode_jpeg(&imaging::thumbnail(out, 512), 85) {
+        write_atomic(&file, &encode_output(&out, format, &rec, img.icc_profile.as_deref())?)?;
+        if let Ok(j) = imaging::encode_jpeg(&imaging::thumbnail(&out, 512), 85) {
             let _ = std::fs::write(store.thumb_path(&id), j);
         }
         store.insert_generation(&rec)?;
@@ -1307,7 +1267,7 @@ impl Engine {
         std::fs::create_dir_all(&dir).map_err(|e| AppError::io("create the output folder", &dir, e))?;
         let file = paths::unique_path(dir.join(format!("{time}-layers.png")), &[]);
         let out = img.pixels;
-        let mut rec = GenerationRecord {
+        let rec = GenerationRecord {
             id: id.clone(),
             created_at: now_rfc3339(),
             mode: "layers".into(),
@@ -1347,12 +1307,9 @@ impl Engine {
             request: serde_json::json!({ "mode": "layers", "images": [from.unwrap_or(image)], "layers_image": image, "parent_id": parent.as_ref().map(|p| p.id.clone()), "private": private }),
             pipeline: None,
             hidden: false,
-            source_type: None,
         };
-        let marked = self.mark(&out, &mut rec, std::slice::from_ref(&input));
-        let out: &image::RgbaImage = &marked;
-        write_atomic(&file, &encode_output(out, OutputFormat::Png, &rec, img.icc_profile.as_deref())?)?;
-        if let Ok(j) = imaging::encode_jpeg(&imaging::thumbnail(out, 512), 85) {
+        write_atomic(&file, &encode_output(&out, OutputFormat::Png, &rec, img.icc_profile.as_deref())?)?;
+        if let Ok(j) = imaging::encode_jpeg(&imaging::thumbnail(&out, 512), 85) {
             let _ = std::fs::write(store.thumb_path(&id), j);
         }
         store.insert_generation(&rec)?;
@@ -2881,15 +2838,10 @@ impl Engine {
             request: serde_json::to_value(req).unwrap_or_default(),
             pipeline,
             hidden: req.hidden,
-            source_type: None,
         };
         rec.notes.extend(hdr_note);
-        // The invisible AI watermark goes into the pixels every copy is made from (the file, the
-        // MCP copy, the thumbnail).
-        let marked = self.mark(img, &mut rec, inputs);
-        let img: &image::RgbaImage = &marked;
         let bytes = match &hdr {
-            Some(gm) => crate::hdr::encode_ultra_hdr(img, icc, gm, 95, &crate::provenance::attributes(&rec)).map_err(|e| AppError::new(ErrorCode::Internal, "Failed to encode the HDR JPEG.").detail(e))?,
+            Some(gm) => crate::hdr::encode_ultra_hdr(img, icc, gm, 95).map_err(|e| AppError::new(ErrorCode::Internal, "Failed to encode the HDR JPEG.").detail(e))?,
             None => encode_output(img, format, &rec, icc)?,
         };
         write_atomic(&file, &bytes)?;
@@ -2992,19 +2944,13 @@ fn numbered(path: &str, i: usize) -> String {
 
 pub fn encode_output(img: &image::RgbaImage, format: OutputFormat, rec: &GenerationRecord, icc: Option<&[u8]>) -> AppResult<Vec<u8>> {
     match format {
-        // Each format carries the AI marking (provenance.rs).
         OutputFormat::Png => {
             let text = rec.png_text();
-            let xmp = crate::provenance::xmp(rec);
-            let mut pairs: Vec<(&str, &str)> = text.iter().map(|(k, v)| (*k, v.as_str())).collect();
-            pairs.push(("XML:com.adobe.xmp", &xmp));
+            let pairs: Vec<(&str, &str)> = text.iter().map(|(k, v)| (*k, v.as_str())).collect();
             imaging::encode_png(img, &pairs, icc, false)
         }
-        OutputFormat::Jpeg => Ok(crate::provenance::jpeg_with_xmp(&imaging::encode_jpeg(img, 95)?, &crate::provenance::xmp(rec))),
-        OutputFormat::Webp => {
-            let alpha = img.pixels().any(|p| p[3] < 255);
-            Ok(crate::provenance::webp_with_xmp(&imaging::encode_webp_lossless(img)?, &crate::provenance::xmp(rec), img.width(), img.height(), alpha))
-        }
+        OutputFormat::Jpeg => Ok(imaging::encode_jpeg(img, 95)?),
+        OutputFormat::Webp => Ok(imaging::encode_webp_lossless(img)?),
     }
 }
 
@@ -3140,7 +3086,7 @@ mod tests {
         let share: f64 = note.split("kept on ").nth(1).unwrap().split('%').next().unwrap().parse().unwrap();
         assert!((35.0..65.0).contains(&share), "{note}");
         let icc = crate::heif::primary_icc(&bytes);
-        let out = crate::hdr::encode_ultra_hdr(&edited, icc.as_deref(), &gm, 95, "").unwrap();
+        let out = crate::hdr::encode_ultra_hdr(&edited, icc.as_deref(), &gm, 95).unwrap();
         if let Ok(d) = std::env::var("QLS_TEST_OUT") {
             std::fs::write(Path::new(&d).join("edit_ultrahdr.jpg"), &out).unwrap();
         }
@@ -3754,25 +3700,6 @@ mod tests {
     }
 
     #[test]
-    fn saved_results_carry_both_ai_marks() {
-        // Needs the TrustMark models: KOKON_TEST_MODELS is a folder holding models/watermark/.
-        let Ok(models) = std::env::var("KOKON_TEST_MODELS") else { return };
-        let dir = tempfile::tempdir().unwrap();
-        let cfg = AppConfig { output_dir: dir.path().join("out"), sdcpp_dir: PathBuf::from(models), ..Default::default() };
-        let e = Engine::new(cfg, dir.path()).unwrap();
-        let img = image::RgbaImage::from_fn(400, 300, |x, y| image::Rgba([(x / 2) as u8, (y / 2) as u8, 90, 255]));
-        let input = e.store.put_input(&imaging::encode_png(&img, &[], None, false).unwrap(), Some("lab.png"), None).unwrap();
-        let rec = e.save_layers(&format!("input:{}", input.id), None, false, None, None).unwrap();
-        let bytes = std::fs::read(&rec.file_path).unwrap();
-        assert_eq!(crate::provenance::declared_ai_type(&bytes), Some("compositeWithTrainedAlgorithmicMedia"));
-        let saved = imaging::decode_image(&bytes).unwrap().pixels;
-        assert!(crate::watermark::detect(&e.config().sdcpp_dir, &saved).unwrap().unwrap().kokon);
-        assert!(rec.notes.iter().all(|n| !n.contains("watermark")), "{:?}", rec.notes);
-        let report = crate::provenance::check(&e.config().sdcpp_dir, &bytes).unwrap();
-        assert_eq!((report["ai"].as_bool(), report["watermark"]["kokon"].as_bool()), (Some(true), Some(true)));
-    }
-
-    #[test]
     fn lut_results_are_new_versions_of_their_source() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = AppConfig { output_dir: dir.path().join("out"), ..Default::default() };
@@ -3798,18 +3725,6 @@ mod tests {
 
         let rec = e.apply_lut(&src, &lut.name, 0.5, false, None, None).unwrap();
         assert_eq!((rec.mode.as_str(), rec.width, rec.height), ("lut", 16, 8));
-        // A LUT of a camera photo is not AI-made (XMP "enhanced", no watermark), nor is a LUT of that.
-        assert!(!crate::provenance::is_ai(&rec) && rec.source_type.is_none());
-        assert_eq!(crate::provenance::declared_ai_type(&std::fs::read(&rec.file_path).unwrap()), None);
-        let twice = e.apply_lut(&format!("gen:{}", rec.id), &lut.name, 0.5, false, None, None).unwrap();
-        assert_eq!((twice.source_type.as_deref(), crate::provenance::is_ai(&twice)), (Some("algorithmicallyEnhanced"), false));
-        // An imported image that says it was AI-made stays marked so (the Code's Measure 1.2).
-        let ai_rec = test_record("ai", 1, "ai.jpg");
-        let ai = crate::provenance::jpeg_with_xmp(&imaging::encode_jpeg(&image::RgbaImage::from_pixel(16, 8, image::Rgba([9, 9, 9, 255])), 90).unwrap(), &crate::provenance::xmp(&GenerationRecord { mode: "generate".into(), ..ai_rec }));
-        let ai_input = e.store.put_input(&ai, Some("from-another-app.jpg"), None).unwrap();
-        let kept = e.apply_lut(&format!("input:{}", ai_input.id), &lut.name, 0.5, false, None, None).unwrap();
-        assert_eq!(kept.source_type.as_deref(), Some("trainedAlgorithmicMedia"));
-        assert_eq!(crate::provenance::declared_ai_type(&std::fs::read(&kept.file_path).unwrap()), Some("trainedAlgorithmicMedia"));
         assert_eq!(rec.request["images"][0], src.as_str(), "made from the source (timeline link)");
         assert_eq!(rec.request["lut"]["intensity"], 0.5);
         assert!(Path::new(&rec.file_path).starts_with(dir.path().join("out")) && rec.file_path.ends_with(".png"));
@@ -4113,15 +4028,10 @@ mod tests {
         let rec = test_record("x", 1, "f");
         let png = encode_output(&img, OutputFormat::Png, &rec, None).unwrap();
         assert!(imaging::read_png_text(&png).iter().any(|(k, _)| k == "qls:generation"));
-        // The AI marking (provenance.rs) in every format.
-        assert!(imaging::read_png_text(&png).iter().any(|(k, v)| k == "XML:com.adobe.xmp" && v.contains("Iptc4xmpExt:DigitalSourceType")));
         let jpg = encode_output(&img, OutputFormat::Jpeg, &rec, None).unwrap();
         assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
         let webp = encode_output(&img, OutputFormat::Webp, &rec, None).unwrap();
         assert_eq!(&webp[..4], b"RIFF");
-        for f in [&jpg, &webp] {
-            assert!(f.windows(17).any(|w| w == b"DigitalSourceType"));
-        }
     }
 
     /// The shared harness of the VLM tests: a real `Engine` on a throwaway config dir.
