@@ -366,7 +366,7 @@ fallbacks for boxes without data, and they say so* (D-046-1):
   model. Kept — they are measurements with sources, and on this box the measured-peak rows
   (D-045-1) bypass the token budget anyway.
 - **Generic fallbacks** (documented as such): the token-budget tiers, the 1 MP decode tile on
-  big cards, the 1 MP standard reference, the canvas-limit defaults, the `16gb` preset label.
+  big cards, the 1 MP reference (Auto's fallback when the full source costs the render), the canvas-limit defaults, the `16gb` preset label.
   Kept — a box without data gets a safe default, and the comment says it is one.
 - **Model-card data** (256 px per token, Turbo's 8-step schedule, the Qwen 2.1 official row):
   not card calibrations at all.
@@ -423,7 +423,8 @@ for edits) before the image is made.
 in the prompt, else square, at the quality preset), never image 1's: an edit's output takes
 image 1's shape and, in Auto, at most its area, so a small reference gave a small result.
 The references share the token budget with the output as in edits (`cap_for_sources`), each
-at most the reference cap (Standard 1 MP) and never larger than the output. In the UI,
+at most the reference cap (Auto — the default since task-052: the full source when it costs
+the render nothing, else the 1 MP Standard) and never larger than the output. In the UI,
 **New image** with images added sends compose; **Edit image** keeps today's edit/combine.
 Compose runs in two steps: each reference is labelled alone, then the scene is written from
 the request and the labels.
