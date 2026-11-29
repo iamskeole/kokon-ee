@@ -10,6 +10,7 @@ import {
   neighbourAfterRemoval, pageOutdated, previewIndex, starPromptDue, STAR_PROMPT_AFTER, formatBytes, formatDuration, installProgress, timelineLinks, undoTarget, aspectLabel, parseRatio, sizeForRatio, sizeForLongSide, expandToRatio, expandToSize, arcLayout,
   goneVersions, moreLikeThisRequest, MORE_LIKE_THIS, PREVIEW_SIDE, stageFitsPreview, viewerWantsFull,
   modelRequest, entryForModel, entryForGeneration, maxRefs, boxRows, movedBox, appendBoxTable, splitBoxTable, modelSupportsBoxes, modelSupportsInpaint, entrySupportsInpaint, resolutionOptions, qualityOptions, type BoxRow,
+  upscaleVia,
 } from "./logic";
 import type { ExternalModel, GenerationRecord, InstallItem, JobView, LoraItem, Plan } from "./types";
 
@@ -416,6 +417,21 @@ describe("upscaling", () => {
     expect(planPipeline(p)).toBe("2080×1152 render → 2752×1536 output (MoSR)");
     const quick = { ...p, upscaler: null, upscale: { method: "quick", source: { width: 1376, height: 768 } } } as Plan;
     expect(planPipeline(quick)).toBe("1376×768 → 2752×1536 (Lanczos)");
+  });
+  it("the Upscale sheet's first line names what will actually run (task-051)", () => {
+    const mosr = { model: "4xNomos2_hq_mosr", available: true as const, external: true };
+    // External engine: the service's runnability decision decides, even though the
+    // one-shot flag is gone from every current build (the 11-29 sheet read "Lanczos"
+    // for this exact state).
+    expect(upscaleVia(mosr, false)).toBe("MoSR");
+    expect(upscaleVia({ model: "4x_NMKD-Superscale-SP_178000_G", available: true, external: true }, false)).toBe("Superscale-SP");
+    expect(upscaleVia({ model: "4xNomos2_hq_mosr", available: false, external: true }, false)).toBe("Lanczos");
+    expect(upscaleVia({ model: "4xNomos2_hq_mosr", available: null, external: true }, false)).toBe("the engine's upscaler (Lanczos until it answers)");
+    expect(upscaleVia(undefined, null)).toBe("Lanczos");
+    // Bundled engine: the dead one-shot flag still reads as "cannot run".
+    expect(upscaleVia({ model: "4xNomos2_hq_mosr", available: true }, false)).toBe("Lanczos");
+    expect(upscaleVia({ model: "4xNomos2_hq_mosr", available: true }, true)).toBe("MoSR");
+    expect(upscaleVia({ model: "4xNomos2_hq_mosr", available: true }, undefined)).toBe("MoSR");
   });
 });
 

@@ -5,7 +5,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { api, urls } from "../lib/api";
 import {
   compareBase, composerFromRecord, entryForGeneration, formatDuration, jobLabel, jobModelLabel, type JobClock, lutInfo, lutLabel, MAX_UPSCALE_AREA, MAX_UPSCALE_SIDE, MODE_LABEL, pipelineSummary, remainingSeconds, sizeForWidth, splitBoxTable, upscaleRequest, arcLayout,
-  upscalerLabel, upscaleTargets, variationRequest, moreLikeThisRequest, MORE_LIKE_THIS, imageName, type LinkKind, type TimelineLink,
+  upscaleVia, upscalerLabel, upscaleTargets, variationRequest, moreLikeThisRequest, MORE_LIKE_THIS, imageName, type LinkKind, type TimelineLink,
 } from "../lib/logic";
 import { canCopyImage, native } from "../lib/native";
 import {
@@ -364,16 +364,11 @@ export function InfoPanel({ g }: { g: GenerationRecord }) {
 function UpscaleMenu(props: { source: string; size: Size; original?: Size | null; parentId?: string | null; close: () => void }) {
   const { width: w, height: h } = props.size;
   const up = useStore((s) => s.status?.upscaler);
-  // The engine running now can't upscale (an old one, before the update): Lanczos.
-  const noEsrgan = useStore((s) => s.status?.server?.upscale === false);
-  // External mode: `available` is the engine box's report (null = not queried yet).
-  const via = noEsrgan
-    ? "Lanczos"
-    : up?.available === true
-      ? upscalerLabel(up.model)
-      : up?.available === null
-        ? "the engine's upscaler (Lanczos until it answers)"
-        : "Lanczos";
+  const serverUpscale = useStore((s) => s.status?.server?.upscale);
+  // The sheet's first line is the service's own runnability decision (task-051): the
+  // upscaler's label when it will run, "Lanczos" only when it really won't, and a
+  // "not yet answered" state while the engine has not been queried.
+  const via = upscaleVia(up, serverUpscale);
   const [customW, setCustomW] = useState(Math.min(MAX_UPSCALE_SIDE, w * 2));
   const targets = upscaleTargets(w, h, props.original);
   const custom = sizeForWidth(w, h, customW);

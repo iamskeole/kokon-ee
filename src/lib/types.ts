@@ -287,7 +287,7 @@ export interface StatusResponse {
   gpu: { name: string; vendor: string; unified: boolean; memory_total_mib: number; memory_used_mib: number; memory_free_mib: number; driver_version: string } | null;
   active_job: JobView | null;
   queue: { queued: number; jobs: JobView[] };
-  upscaler?: { model: string; available: boolean | null };
+  upscaler?: { model: string; available: boolean | null; external?: boolean };
   /** The installed engine predates `release` (needed for the upscaler): Setup updates it. */
   engine?: { release: string; update_needed: boolean };
   setup_complete: boolean;

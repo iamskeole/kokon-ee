@@ -899,6 +899,23 @@ const UPSCALER_LABELS: Record<string, string> = Object.fromEntries(UPSCALERS);
 /** Short name of the upscaler that ran or will run: "Superscale-SP", "MoSR", "Lanczos"... */
 export const upscalerLabel = (name: string | null | undefined) => (!name || name === "Lanczos" ? "Lanczos" : UPSCALER_LABELS[name] ?? name);
 
+/** The Upscale sheet's first line: what will enlarge the image.
+ * `up` is the service's upscaler report (`available`: true = the selected model will
+ * run, false = a plain resize, null = the engine has not answered yet); `serverUpscale`
+ * is the engine's one-shot endpoint flag, which only an old *bundled* build can lack
+ * with the file still present — current builds lost it in the #2404 refactor (the DGL
+ * job is the runner), so an external engine follows the service's own `available`
+ * decision (task-051). */
+export function upscaleVia(
+  up: { model: string; available: boolean | null; external?: boolean } | null | undefined,
+  serverUpscale: boolean | null | undefined,
+): string {
+  if (serverUpscale === false && up?.external !== true) return "Lanczos";
+  if (up?.available === true) return upscalerLabel(up.model);
+  if (up?.available === null) return "the engine's upscaler (Lanczos until it answers)";
+  return "Lanczos";
+}
+
 /** "1376×768 → 5120×2880 (MoSR)" for the Details panel; two-pass records from
  * older versions read "1376×768 → refined 2048×1152 (Fast, 6 steps, UltraSharp) → ...". */
 export function pipelineSummary(g: GenerationRecord): string | null {
