@@ -212,7 +212,8 @@ pub struct AdvancedOptions {
     pub vae_tiling: Option<bool>,
     /// Keep the HDR gain map of a HEIC source (Ultra HDR JPEG output); None = on.
     pub hdr: Option<bool>,
-    /// How large edit/combine sources are given to the model; None = standard (1 MP).
+    /// How large edit/combine/inpaint sources are given to the model; None = automatic
+    /// (task-052: Full when it costs the render nothing, else the 1 MP Standard).
     pub reference_detail: Option<ReferenceDetail>,
 }
 
@@ -221,9 +222,14 @@ pub struct AdvancedOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ReferenceDetail {
+    /// Per job (task-052): Full while it costs the render nothing, Standard when it does.
+    /// The default: Standard is the 16 GB-era calibration (a 2048² fit on a 16 GB card),
+    /// and on a bigger card a full reference is often free — so the planner checks per job
+    /// instead of guessing from a card size it is never told.
+    #[default]
+    Auto,
     /// At most 1 MP per reference (diffusers' Qwen edit pipelines use ~1 MP too): the rest
     /// of the budget goes to the output, which renders larger and in fewer total tokens.
-    #[default]
     Standard,
     /// Up to the output's own area: finer source detail, but a single edit gets half the budget.
     Full,
@@ -403,8 +409,9 @@ pub struct Plan {
     /// Exact noise schedule (Turbo's); empty when no diffusion runs.
     #[serde(default)]
     pub custom_sigmas: Vec<f32>,
-    /// Reference size policy of edits and combines (None for the other modes and in records
-    /// of older versions, which always encoded references at the output's area).
+    /// Reference size policy this job uses — the resolved value (Auto is resolved before the
+    /// plan exists, task-052; None for the other modes and in records of older versions,
+    /// which always encoded references at the output's area).
     #[serde(default)]
     pub reference_detail: Option<ReferenceDetail>,
     /// Decode tile (width, height in pixels) sent with the job; None = the server's own.
@@ -619,6 +626,52 @@ pub fn resolution_area(mode: ResolutionMode, quality: Quality, rec: &Recommended
         ResolutionMode::K2 => Some(2048 * 2048),
         ResolutionMode::K4 => Some(4096 * 4096),
         ResolutionMode::Source | ResolutionMode::Custom => None,
+    }
+}
+
+/// Largest area `a <= wanted` with `a + Σ min(ref_i, a, ref_cap)` within the budget: the
+/// edit/combine fit test, notes-free so a caller can probe candidate caps (task-052's Auto)
+/// without pushing notes.
+fn sources_fit_area(wanted: u64, refs: &[Size], ref_cap: u64, budget_area: u64) -> u64 {
+    let fits = |a: u64| a + refs.iter().map(|r| r.area().min(a).min(ref_cap)).sum::<u64>() <= budget_area;
+    if fits(wanted) {
+        return wanted;
+    }
+    let (mut lo, mut hi) = (budget_area / (1 + refs.len() as u64), wanted);
+    while hi - lo > 1024 {
+        let mid = (lo + hi) / 2;
+        if fits(mid) { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// Edit/combine: the [`sources_fit_area`] result, noting when the budget shrank the output.
+fn cap_for_sources(wanted: u64, refs: &[Size], ref_cap: u64, budget_area: u64, notes: &mut Vec<String>) -> u64 {
+    let a = sources_fit_area(wanted, refs, ref_cap, budget_area);
+    if a < wanted {
+        notes.push("Resolution reduced to fit available GPU memory.".into());
+    }
+    a
+}
+
+/// Auto reference detail resolved for this job (task-052): Full only when the branch's own
+/// fit probe (`area_for_cap`, notes-free) shows it costs the render nothing; Standard when
+/// it does. Standard and Full pass through untouched. The two caps can never invert — the
+/// full cap only ever charges at least as much — so equality is the "free" case, and on a
+/// 16 GB budget the probe reproduces the upstream calibration exactly.
+fn resolve_reference_detail(requested: ReferenceDetail, area_for_cap: impl Fn(u64) -> u64) -> (u64, ReferenceDetail) {
+    match requested {
+        ReferenceDetail::Standard => (STANDARD_REFERENCE_AREA, requested),
+        ReferenceDetail::Full => (u64::MAX, requested),
+        ReferenceDetail::Auto => {
+            let std_area = area_for_cap(STANDARD_REFERENCE_AREA);
+            let full_area = area_for_cap(u64::MAX);
+            if full_area == std_area {
+                (u64::MAX, ReferenceDetail::Full)
+            } else {
+                (STANDARD_REFERENCE_AREA, ReferenceDetail::Standard)
+            }
+        }
     }
 }
 
@@ -1071,25 +1124,16 @@ pub fn plan(req: &GenerationRequest, inputs: &PlanInputs, rec: &RecommendedSetti
         }
     };
 
-    // Reference cap of edits and combines (besides the output's own area, see `ref_canvas`).
-    let ref_cap = match adv.reference_detail.unwrap_or_default() {
-        ReferenceDetail::Standard => STANDARD_REFERENCE_AREA,
+    // Reference detail of edits, combines and inpaints (task-052): Auto resolves per job
+    // once the branch knows `wanted`; Standard/Full pass through. The provisional cap for
+    // an unresolved Auto is Standard; every branch that uses `ref_cap` resolves first, and
+    // the branches that don't (new images, outpaint, upscale) never read it.
+    let requested_detail = adv.reference_detail.unwrap_or_default();
+    let mut ref_cap = match requested_detail {
+        ReferenceDetail::Auto | ReferenceDetail::Standard => STANDARD_REFERENCE_AREA,
         ReferenceDetail::Full => u64::MAX,
     };
-    // Edit/combine: largest area `a <= wanted` with `a + Σ min(ref_i, a, ref_cap)` within the budget.
-    let cap_for_sources = |wanted: u64, refs: &[Size], notes: &mut Vec<String>| -> u64 {
-        let fits = |a: u64| a + refs.iter().map(|r| r.area().min(a).min(ref_cap)).sum::<u64>() <= budget_area;
-        if fits(wanted) {
-            return wanted;
-        }
-        let (mut lo, mut hi) = (budget_area / (1 + refs.len() as u64), wanted);
-        while hi - lo > 1024 {
-            let mid = (lo + hi) / 2;
-            if fits(mid) { lo = mid } else { hi = mid }
-        }
-        notes.push("Resolution reduced to fit available GPU memory.".into());
-        lo
-    };
+    let mut resolved_detail = requested_detail;
 
     let mut sources_reduced = false;
     let mut references = Vec::new();
@@ -1108,7 +1152,14 @@ pub fn plan(req: &GenerationRequest, inputs: &PlanInputs, rec: &RecommendedSetti
                 if refs.is_empty() {
                     return cap_for_refs(wanted, 0.0, notes);
                 }
-                let a = cap_for_sources(wanted, refs, notes);
+                // Auto (task-052): resolve once, now that `wanted` is known — the
+                // combine's own fit test, probed at both caps.
+                if requested_detail == ReferenceDetail::Auto {
+                    (ref_cap, resolved_detail) = resolve_reference_detail(requested_detail, |cap| {
+                        sources_fit_area(wanted, refs, cap, budget_area)
+                    });
+                }
+                let a = cap_for_sources(wanted, refs, ref_cap, budget_area, notes);
                 sources_reduced |= a < wanted;
                 a
             };
@@ -1191,9 +1242,15 @@ pub fn plan(req: &GenerationRequest, inputs: &PlanInputs, rec: &RecommendedSetti
                 ResolutionMode::Auto => tier_area.unwrap().min(target.area().max(256 * 256)),
                 _ => target.area(),
             };
+            // Auto (task-052): Full only when it costs the render nothing (probed at both caps).
+            if requested_detail == ReferenceDetail::Auto {
+                (ref_cap, resolved_detail) = resolve_reference_detail(requested_detail, |cap| {
+                    sources_fit_area(wanted, &inputs.image_sizes, cap, budget_area)
+                });
+            }
             // Target and references share the token budget; a reference never takes more
             // than the target's area (see `ref_canvas`), so small references leave room.
-            let area = cap_for_sources(wanted, &inputs.image_sizes, &mut notes);
+            let area = cap_for_sources(wanted, &inputs.image_sizes, ref_cap, budget_area, &mut notes);
             sources_reduced = area < wanted;
             let full = plan_working_canvas(target, &limits(area, rec));
             working = full;
@@ -1242,6 +1299,14 @@ pub fn plan(req: &GenerationRequest, inputs: &PlanInputs, rec: &RecommendedSetti
             // own resize), as before 0.9.4. Coloured marks show the area themselves: no guide.
             let guide_share = if marks { 0.0 } else { INPAINT_GUIDE_AREA };
             let wanted = tier_area.unwrap_or(src.area());
+            // Auto (task-052): the branch's own share formula, probed at both caps — Full
+            // only when the paint area comes out identical.
+            if requested_detail == ReferenceDetail::Auto {
+                (ref_cap, resolved_detail) = resolve_reference_detail(requested_detail, |cap| {
+                    let share = if wanted > cap.saturating_add(cap / 10) { cap as f64 / wanted as f64 } else { 1.0 };
+                    (budget_area as f64 / (1.0 + share + guide_share)) as u64
+                });
+            }
             let image1_share = if wanted > ref_cap.saturating_add(ref_cap / 10) { ref_cap as f64 / wanted as f64 } else { 1.0 };
             let area = cap_for_refs(wanted, image1_share + guide_share, &mut notes);
             // At least the working size of context around the mask, so the model sees the scene.
@@ -1407,7 +1472,10 @@ pub fn plan(req: &GenerationRequest, inputs: &PlanInputs, rec: &RecommendedSetti
         upscale,
         custom_sigmas: if quick_upscale || clear_sigmas { Vec::new() } else { TURBO_SIGMAS.to_vec() },
         vae_tile,
-        reference_detail: matches!(mode, ResolvedMode::Edit | ResolvedMode::MultiReference | ResolvedMode::Compose | ResolvedMode::Inpaint).then(|| adv.reference_detail.unwrap_or_default()),
+        // The resolved value (task-052): Auto never leaves the planner, so a plan record
+        // always says what this job actually used.
+        reference_detail: matches!(mode, ResolvedMode::Edit | ResolvedMode::MultiReference | ResolvedMode::Compose | ResolvedMode::Inpaint)
+            .then_some(resolved_detail),
     })
 }
 
@@ -1426,6 +1494,72 @@ mod tests {
         let rec = RecommendedSettings { max_references: 3, ..RecommendedSettings::default() };
         let four = PlanInputs { image_sizes: vec![Size::new(1024, 1024); 4], ..Default::default() };
         assert_eq!(plan(&r, &four, &rec).unwrap_err().message, "Use at most 3 reference images.");
+    }
+
+    #[test]
+    fn auto_reference_detail_takes_full_when_it_is_free() {
+        // 24 GB (pool ≈ 6.4 MP), a 2 MP photo edited at its own size, balanced render:
+        // 2 + 2 ≤ 6.4, so Full costs the render nothing and the source goes out as is.
+        let src = Size::new(2048, 1024);
+        let mut i = inputs(&[(2048, 1024)]);
+        i.vram_total_mib = Some(24576);
+        let p = plan(&req("make the cat an orange tabby"), &i, &rec()).unwrap();
+        assert_eq!(p.reference_detail, Some(ReferenceDetail::Full), "{:?}", p.reference_detail);
+        assert_eq!(p.output, src, "the edit comes out the source's own size");
+        assert_eq!(p.working, src, "balanced renders the full 2 MP on a 24 GB card");
+        assert_eq!(p.references[0].canvas.canvas, src, "{:?}", p);
+        assert!(!p.notes.iter().any(|n| n == "Resolution reduced to fit available GPU memory."), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn auto_reference_detail_keeps_standard_when_full_costs_the_render() {
+        // 24 GB, a 16 MP photo at the quality tier: 1 MP detail keeps the 4.2 MP render
+        // (4.2 + 1 ≤ 6.4); Full would render only ~3.2 MP (2a ≤ 6.4) — Auto keeps Standard.
+        let src = Size::new(4096, 3840); // ~15.7 MP
+        let mut i = inputs(&[(4096, 3840)]);
+        i.vram_total_mib = Some(24576);
+        let r = GenerationRequest { prompt: "make the cat an orange tabby".into(), preserve_dimensions: true, quality: Quality::Quality, ..Default::default() };
+        let p = plan(&r, &i, &rec()).unwrap();
+        assert_eq!(p.reference_detail, Some(ReferenceDetail::Standard));
+        let render = p.working.area();
+        assert!(render > 3_800_000 && render <= 2048 * 2048 + 512 * 512, "the 4.2 MP render survives: {:?}", p.working);
+        assert!(p.references[0].canvas.canvas.area() <= STANDARD_REFERENCE_AREA * 11 / 10, "{:?}", p.references[0].canvas.canvas);
+        assert_eq!(p.output, src, "the output is still the source's size (upscaler finish)");
+    }
+
+    #[test]
+    fn auto_reference_detail_degenerates_to_upstream_on_small_cards() {
+        // 16 GB (pool ≈ 5.3 MP): a 4.2 MP edit at the quality tier — 1 MP detail fits the
+        // whole render (4.2 + 1 ≤ 5.3), Full would halve it (2a ≤ 5.3): exactly the
+        // upstream behaviour the old default encoded. A 2 MP photo, though, still
+        // upgrades (2 + 2 ≤ 5.3).
+        let r = GenerationRequest { prompt: "make the cat an orange tabby".into(), quality: Quality::Quality, ..Default::default() };
+        let big = plan(&r, &inputs(&[(2048, 2048)]), &rec()).unwrap();
+        assert_eq!(big.reference_detail, Some(ReferenceDetail::Standard));
+        assert!(big.working.area() > 3_800_000, "the 4.2 MP render survives on 16 GB: {:?}", big.working);
+        let small = plan(&r, &inputs(&[(2048, 1024)]), &rec()).unwrap();
+        assert_eq!(small.reference_detail, Some(ReferenceDetail::Full));
+        assert_eq!(small.references[0].canvas.canvas, Size::new(2048, 1024));
+    }
+
+    #[test]
+    fn auto_reference_detail_inpaint_follows_the_share_math() {
+        // 32 GB card, 6 MP photo, quality tier: the 1 MP image1 share (0.25) lets the
+        // paint area reach the 4.2 MP tier; Full (share 1.0) would shrink it to ~3.3 MP
+        // — Standard wins. At the 1 MP tier (Fast) the two shares are identical, so Full
+        // (the source's own canvas) comes out.
+        let photo = Size::new(3000, 2000); // 6 MP
+        let mut i = inputs(&[(3000, 2000)]);
+        i.vram_total_mib = Some(32607);
+        i.mask = Some((photo, Some(Rect::new(1200, 800, 300, 200)), 0.01));
+        let rq = |q: Quality| GenerationRequest { prompt: "a red hat".into(), mode: Mode::Inpaint, mask: Some("input:m".into()), quality: q, ..Default::default() };
+        let p = plan(&rq(Quality::Quality), &i, &rec()).unwrap();
+        assert_eq!(p.mode, ResolvedMode::Inpaint);
+        assert_eq!(p.reference_detail, Some(ReferenceDetail::Standard));
+        assert!(p.references[0].canvas.canvas.area() <= STANDARD_REFERENCE_AREA * 11 / 10, "{:?}", p.references[0].canvas.canvas);
+        let fast = plan(&rq(Quality::Fast), &i, &rec()).unwrap();
+        assert_eq!(fast.reference_detail, Some(ReferenceDetail::Full));
+        assert_eq!(fast.references[0].canvas.canvas, fast.working, "image1 at the output's own canvas, no decode shrink");
     }
 
     #[test]
@@ -1650,11 +1784,13 @@ mod tests {
         let a = p.content.width as f64 / p.content.height as f64;
         assert!((a / (1920.0 / 1080.0) - 1.0).abs() < 0.01);
         assert_eq!(p.references.len(), 1);
-        // Standard detail (default): the source is given at ~1 MP, same shape.
+        // Auto detail (default, task-052): a 2 MP edit at its own size on a 16 GB card is
+        // 2 + 2 ≤ 5.3, so the resolution is Full and the source goes out as is (the canvas
+        // may carry 32-px padding around it).
         let rc = p.references[0].canvas;
-        assert!(rc.canvas.area() <= STANDARD_REFERENCE_AREA, "{:?}", rc.canvas);
+        assert_eq!(rc.content, Size::new(1920, 1080), "{:?}", rc);
         assert!((rc.content.width as f64 / rc.content.height as f64 / (1920.0 / 1080.0) - 1.0).abs() < 0.02);
-        assert_eq!(p.reference_detail, Some(ReferenceDetail::Standard));
+        assert_eq!(p.reference_detail, Some(ReferenceDetail::Full));
         assert!(p.strength.is_none());
         assert_eq!(p.cfg, 1.0, "official: edits run without CFG too");
     }
@@ -2019,11 +2155,14 @@ mod tests {
         assert_eq!(p.output, Size::new(1536, 1536), "the preset's size, not image 1's");
         let idx: Vec<usize> = p.references.iter().map(|r| r.index).collect();
         assert_eq!(idx, vec![0, 1]);
+        // Auto detail (default, task-052): 0.35 + 1.44 MP of references against a 2.36 MP
+        // render fits on 16 GB, so both sources go out as is, not at 1 MP.
         for x in &p.references {
-            assert!(x.canvas.canvas.area() <= STANDARD_REFERENCE_AREA && x.canvas.canvas.is_aligned(32));
+            assert_eq!(x.canvas.content, x.source, "{:?}", x);
+            assert!(x.canvas.canvas.area() <= p.working.area());
         }
         assert!((p.working.area() + p.references.iter().map(|r| r.canvas.canvas.area()).sum::<u64>()) as f64 <= budget);
-        assert_eq!(p.reference_detail, Some(ReferenceDetail::Standard));
+        assert_eq!(p.reference_detail, Some(ReferenceDetail::Full));
         assert_eq!(p.strength, None);
         // The chosen ratio, a ratio in the prompt and an exact size all apply, as in text-to-image.
         r.aspect_ratio = Some("16:9".into());
