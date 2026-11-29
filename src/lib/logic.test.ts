@@ -5,7 +5,7 @@ import {
   jobStepText,
   whatsNewDue,
   dayGroup, isGenericName, placeInCanvas, projectTitle, typedWords, withActionVerb,
-  activeLoras, activeOverrides, buildRequest, enhancerApplies, composing, editing, reviewRequest, wantsPromptReview, toggleLora, MAX_LORAS, jobPercent, compareBase, composerFromRecord, diffPixels, emptyComposer, expansionPixels, expansionPreset, jobLabel, jobSecondsLeft, lutInfo, moveRef, needsPrompt, normalizeQuality, persistentAdvanced, pipelineSummary,
+  activeLoras, activeOverrides, buildRequest, enhancerApplies, composing, editing, reviewRequest, wantsPromptReview, toggleLora, MAX_LORAS, jobPercent, compareBase, composerFromRecord, diffPixels, emptyComposer, expansionPixels, expansionPreset, jobLabel, jobModelLabel, jobSecondsLeft, lutInfo, moveRef, needsPrompt, normalizeQuality, persistentAdvanced, pipelineSummary,
   planPipeline, remainingSeconds, sizeForWidth, timeAgo, upscaleRequest, upscaleTargets, versionLabels, type JobClock, type Ref,
   neighbourAfterRemoval, pageOutdated, previewIndex, starPromptDue, STAR_PROMPT_AFTER, formatBytes, formatDuration, installProgress, timelineLinks, undoTarget, aspectLabel, parseRatio, sizeForRatio, sizeForLongSide, expandToRatio, expandToSize, arcLayout,
   goneVersions, moreLikeThisRequest, MORE_LIKE_THIS, PREVIEW_SIDE, stageFitsPreview, viewerWantsFull,
@@ -293,6 +293,25 @@ describe("job labels are truthful", () => {
     expect(jobLabel({ ...base, status: "enhancing_prompt", stage: null, step: null })).toBe("Writing the prompt");
     expect(jobLabel({ ...base, stage: "upscaling", step: null })).toBe("Upscaling");
     expect(jobLabel({ ...base, stage: "upscaling", step: [2, 6], image: [1, 2] })).toBe("Upscaling · 2/6 · 1/2");
+  });
+});
+
+describe("the job's own model (task-050)", () => {
+  const models: ExternalModel[] = [
+    { label: "Qwen Image 2.1 Turbo", model: "kokon-qwen-turbo", modelName: "qwen-turbo.gguf" },
+    { label: "H3 Image", model: "kokon-h3-image", modelName: "h3.gguf" },
+  ];
+  const job = (o: Partial<JobView>): JobView => ({
+    id: "j", status: "queued", stage: null, step: null, image: null, seconds_per_step: null, queue_position: 1, created_at: "",
+    started_at: null, finished_at: null, prompt: "", plan: null, seed: null, results: [], error: null, notes: [], detailed_progress: false, ...o,
+  });
+  it("names the model the job was submitted with, from the picker", () => {
+    expect(jobModelLabel(job({ model: "kokon-h3-image" }), models)).toBe("H3 Image");
+    expect(jobModelLabel(job({ model: "kokon-qwen-turbo" }), models)).toBe("Qwen Image 2.1 Turbo");
+  });
+  it("the raw id stands in when the picker no longer knows it; bundled jobs have none", () => {
+    expect(jobModelLabel(job({ model: "kokon-gone" }), models)).toBe("kokon-gone");
+    expect(jobModelLabel(job({}), models)).toBeNull();
   });
 });
 

@@ -290,7 +290,7 @@ svg { display: block; flex: none; }
   .progress-phase .pending-title { padding-inline: calc(3cqw + 36px); }
 }
 @container pending (max-width: 360px) {
-  .progress-detail .detail-size { display: none; }
+  .progress-detail .detail-model, .progress-detail .detail-size { display: none; }
 }
 @container pending (max-height: 520px) or (max-width: 380px) {
   .progress-foot .notes { display: none; }

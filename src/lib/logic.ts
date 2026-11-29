@@ -725,6 +725,14 @@ export function jobLabel(j: JobView): string {
   }
 }
 
+/** The picker label of the model a job runs on: the one it was submitted with (the job's
+ * own `model`, task-050 — a later picker switch does not move a queued job). The raw id
+ * stands in when the picker no longer knows it; null for bundled engines. */
+export function jobModelLabel(j: JobView, models: ExternalModel[]): string | null {
+  if (!j.model) return null;
+  return models.find((m) => m.model === j.model)?.label ?? j.model;
+}
+
 /** What the progress knows besides the job (seconds): time since the job left the queue,
  * time in the current phase (status and stage), since the job started running and since the
  * last step or tile; whether the prompt enhancer runs for it; and this machine's remembered

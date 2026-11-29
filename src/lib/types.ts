@@ -247,6 +247,10 @@ export interface JobView {
   suggested_ratio?: string | null;
   /** A scene reading's answer (`read_scene`); missing when it failed (see `notes`). */
   scene?: SceneReading;
+  /** The pipeline this job runs on: the active model at submit time (task-050). A model
+   * switched in the picker while the job queued does not move it. Absent for bundled
+   * engines (one pipeline: the profile). */
+  model?: string | null;
   plan: Plan | null;
   seed: number | null;
   results: GenerationRecord[];

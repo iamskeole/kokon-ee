@@ -4,7 +4,7 @@ import {
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, urls } from "../lib/api";
 import {
-  compareBase, composerFromRecord, entryForGeneration, formatDuration, jobLabel, type JobClock, lutInfo, lutLabel, MAX_UPSCALE_AREA, MAX_UPSCALE_SIDE, MODE_LABEL, pipelineSummary, remainingSeconds, sizeForWidth, splitBoxTable, upscaleRequest, arcLayout,
+  compareBase, composerFromRecord, entryForGeneration, formatDuration, jobLabel, jobModelLabel, type JobClock, lutInfo, lutLabel, MAX_UPSCALE_AREA, MAX_UPSCALE_SIDE, MODE_LABEL, pipelineSummary, remainingSeconds, sizeForWidth, splitBoxTable, upscaleRequest, arcLayout,
   upscalerLabel, upscaleTargets, variationRequest, moreLikeThisRequest, MORE_LIKE_THIS, imageName, type LinkKind, type TimelineLink,
 } from "../lib/logic";
 import { canCopyImage, native } from "../lib/native";
@@ -122,6 +122,10 @@ function Pending({ job, item, labels }: { job: JobView; item: SessionItem; label
 
 function ProgressPhase({ job, title, pct, clock, card }: { job: JobView; title: string; pct: number; clock: JobClock; card: CardMemory }) {
   const o = job.plan?.output;
+  // The model this job runs on: the one it was submitted with (task-050), not whatever the
+  // picker switched to since — the queue is where a later switch used to take over silently.
+  const models = useStore((s) => s.models);
+  const model = jobModelLabel(job, models);
   // It fades in the first time only, not when the card comes back.
   const [resumed] = useState(card.progressShown);
   useEffect(() => {
@@ -155,6 +159,7 @@ function ProgressPhase({ job, title, pct, clock, card }: { job: JobView; title: 
         </div>
         <span className="progress-detail">
           {jobLabel(job)}
+          {model && <span className="detail-model" title="This job's model — the one it was submitted with"> · {model}</span>}
           {o && <span className="detail-size"> · {o.width}×{o.height}</span>}
           {remain !== null && ` · ${formatDuration(remain)} left`}
         </span>
