@@ -183,8 +183,9 @@ pub struct RecommendedSettings {
     pub buckets: bool,
     /// Measured full-run VRAM peak of the model's largest tier, plus headroom. When a
     /// card holds it, the tiers stand on their own and the Qwen-calibrated token budget
-    /// (which would clamp them) is waived for single-image jobs. `None` for models the
-    /// budget describes well.
+    /// (which would clamp them) is waived for every job shape, references included
+    /// (D-045-1: the box's own measurement outranks the 16 GB-era calibration). `None`
+    /// for models the budget describes well.
     #[serde(default)]
     pub measured_peak_mib: Option<u64>,
 }

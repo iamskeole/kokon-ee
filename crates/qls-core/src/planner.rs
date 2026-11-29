@@ -623,11 +623,16 @@ pub fn resolution_area(mode: ResolutionMode, quality: Quality, rec: &Recommended
 }
 
 /// Transformer token budget for the whole sequence (target + references), from total
-/// VRAM. 16384 tokens = one 2048² image, verified to run on a 16 GB card.
+/// VRAM. The anchor is the Qwen-Image 2.1 era card — an RTX 5070 Ti (16 GB) runs 2048²
+/// text-to-image, and 16384 tokens is exactly one 2048² image at 256 px per token; the
+/// box's 24 GB card re-verified the anchor (task-041: 2048² fits, 4096² does not). The
+/// tiers below and above it are extrapolation, not measurements — the 16 GB-class
+/// fallback for boxes without measured data (task-046 audit). Models whose row carries
+/// `measured_peak_mib` and whose card holds it bypass this budget entirely (D-045-1).
 pub fn token_budget(vram_total_mib: Option<u64>) -> u64 {
     let Some(mib) = vram_total_mib else { return 12_288 };
     let gib = mib as f64 / 1024.0;
-    // Anchored on measurement: a 16 GB card (≈15.9 GiB reported) runs 2048² text-to-image.
+    // Anchored on measurement (see the doc): 2048² is the 16 GB class's native size.
     let tokens = if gib < 15.0 {
         (gib - 2.0) / 13.0 * 16_384.0
     } else if gib <= 20.0 {
@@ -642,6 +647,8 @@ pub fn token_budget(vram_total_mib: Option<u64>) -> u64 {
 /// (2752×1536 = 16 512 tokens) with a standard 1 MP reference (1344×768 = 4 032), like
 /// Unsloth Studio's 2720×1536 + 1 MP on the same RTX 5070 Ti. sd-server's graph cut
 /// (`--max-vram -1`) splits the graph instead of failing if the activations do not fit.
+/// The same 16 GB-class fallback class as [`token_budget`]: measured at the anchor, and
+/// bypassed for rows that carry a measured peak the card holds (D-045-1).
 pub const DISCRETE_LARGE_GPU_BONUS: u64 = 20_736 - 16_384;
 
 /// Token budget the planner uses: [`token_budget`], plus [`DISCRETE_LARGE_GPU_BONUS`] on
