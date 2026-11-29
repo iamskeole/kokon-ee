@@ -76,7 +76,7 @@ The bug is in the service, not the box.
       (clone → docker build → compose up) — the owner's re-run of the 12-job matrix is the
       live acceptance.
 
-## done (2026-11-30)
+## done (2026-11-29, night)
 
 Shipped as `kokon-ee:dev-b1814fc` (apollo, ml compose points at it; the pre-fix build stays
 as `kokon-ee:dev-h3` for rollback). Verified live on the dev instance with the active model
@@ -96,10 +96,10 @@ switch moves only future submits.
 
 ## decisions
 
-- **D-050-1 (2026-11-30):** the pipeline is pinned to **submittal**; box-level settings apply
+- **D-050-1 (2026-11-29):** the pipeline is pinned to **submittal**; box-level settings apply
   at **run start**. Rationale: the model pick is the user's per-job intent; the box's numbers
   are the operator's and a fix should reach jobs still queued.
-- **D-050-2 (2026-11-30):** the raw API cannot name a model in the submit body. The picker's
+- **D-050-2 (2026-11-29):** the raw API cannot name a model in the submit body. The picker's
   active entry is the only source of the pipeline (the service fills the snapshot); the MCP
   keeps its pre-job switch. Rationale: letting any client steer a job at any door would make
   the picker advisory, which breaks the "we pick the best model, the user picks nothing"

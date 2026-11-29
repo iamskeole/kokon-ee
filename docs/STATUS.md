@@ -1,6 +1,6 @@
 # Status
 
-**Updated 2026-11-30.** This page is the fork's view. The upstream project's status (its
+**Updated 2026-11-29.** This page is the fork's view. The upstream project's status (its
 releases, its issues) is the origin's; the working state **of this fork** — what is in
 progress, next, the parked triggers — is [tracker/STATUS.md](../tracker/STATUS.md), which
 supersedes this page, and the current task is always the oldest file in
