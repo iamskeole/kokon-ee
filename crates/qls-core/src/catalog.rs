@@ -188,6 +188,29 @@ pub fn upscaler_on_engine(caps: Option<&crate::sdcpp::Capabilities>, name: &str)
     caps.map(|c| c.upscalers.iter().any(|u| u.model && u.name == name))
 }
 
+/// Whether the selected upscaler can *run* (task-051): the same decision the job path's
+/// `pick_upscaler` makes, from the inputs a status report has on hand. `None` = the
+/// engine has not been queried yet. External: the door must list the model **and** the
+/// build must have a runner — the one-shot `upscale` endpoint (older builds) or a named
+/// upscaler folder the DGL file policy reaches (current builds; the folder is config,
+/// task-047). Bundled: the local file exists (the stock path, unchanged).
+pub fn upscaler_runnable(
+    caps: Option<&crate::sdcpp::Capabilities>,
+    external: bool,
+    name: Option<&str>,
+    upscalers_dir: Option<&str>,
+    local_file: bool,
+) -> Option<bool> {
+    if !external {
+        return Some(local_file);
+    }
+    let Some(name) = name else { return Some(false) };
+    caps.map(|c| {
+        c.upscalers.iter().any(|u| u.model && u.name == name)
+            && (c.upscale || upscalers_dir.is_some_and(|d| !d.trim().is_empty()))
+    })
+}
+
 pub fn zip_dir(d: &Download, sdcpp_dir: &Path) -> PathBuf {
     d.path(sdcpp_dir).parent().map(Path::to_path_buf).unwrap_or_else(|| sdcpp_dir.to_path_buf())
 }
@@ -230,5 +253,29 @@ mod tests {
         assert_eq!(upscaler_on_engine(Some(&caps), "4xNomos2_hq_mosr"), Some(true), "the engine box has it");
         assert_eq!(upscaler_on_engine(Some(&caps), "4x-UltraSharp"), Some(false), "the engine box lacks it");
         assert_eq!(upscaler_on_engine(Some(&caps), "Lanczos"), Some(false), "a built-in filter is not an engine-box model");
+    }
+
+    fn upscaler_runnable_decides_like_the_job_path() {
+        use crate::sdcpp::{CapUpscaler, Capabilities};
+        let mut caps = Capabilities::default();
+        caps.upscalers = vec![
+            CapUpscaler { name: "Lanczos".into(), model: false, image_upscale: false },
+            CapUpscaler { name: "4xNomos2_hq_mosr".into(), model: true, image_upscale: false },
+        ];
+        let d = "|/home/p/ml/models/sd-cpp/upscalers";
+        // The current builds (post-#2404): no one-shot flag; the named folder is the runner.
+        caps.upscale = false;
+        assert_eq!(upscaler_runnable(Some(&caps), true, Some("4xNomos2_hq_mosr"), Some(d), false), Some(true), "listed + named folder = the DGL path");
+        assert_eq!(upscaler_runnable(Some(&caps), true, Some("4xNomos2_hq_mosr"), None, false), Some(false), "listed but the folder is unnamed (the 11-29 apollo state: Lanczos with the note)");
+        assert_eq!(upscaler_runnable(Some(&caps), true, Some("4xNomos2_hq_mosr"), Some("   "), false), Some(false), "an empty folder name is not a runner");
+        assert_eq!(upscaler_runnable(Some(&caps), true, Some("4x-UltraSharp"), Some(d), false), Some(false), "the engine box lacks it");
+        assert_eq!(upscaler_runnable(Some(&caps), true, None, Some(d), false), Some(false), "a plain resize names no model");
+        assert_eq!(upscaler_runnable(None, true, Some("4xNomos2_hq_mosr"), Some(d), false), None, "the engine has not been queried");
+        // Older builds: the one-shot endpoint is the runner; the folder is not consulted.
+        caps.upscale = true;
+        assert_eq!(upscaler_runnable(Some(&caps), true, Some("4xNomos2_hq_mosr"), None, false), Some(true), "the one-shot endpoint runs it");
+        // Bundled: the local file decides, as before (the stock path is untouched).
+        assert_eq!(upscaler_runnable(None, false, None, None, true), Some(true));
+        assert_eq!(upscaler_runnable(None, false, None, None, false), Some(false));
     }
 }

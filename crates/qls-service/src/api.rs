@@ -252,14 +252,18 @@ async fn status(State(s): St) -> Json<Value> {
     let cfg = s.engine.config();
     // The engine is a pinned stock build (the fresh-box doc names it): there is no in-app update.
     let engine_update = false;
-    // task-038: with an external engine the upscaler lives on the engine box; `available`
-    // is its last reported list (null = the engine has not been queried yet), never this
-    // box's copies.
-    let upscaler_available = match cfg.upscaler_name() {
-        None => Some(false), // a plain resize needs no model
-        Some(name) if cfg.external_engine().is_some() => catalog::upscaler_on_engine(srv.capabilities.as_ref(), &name),
-        Some(_) => Some(cfg.upscaler_file().is_some()),
-    };
+    // task-038: with an external engine the upscaler lives on the engine box, never this
+    // box's copies. task-051: `available` is the runnability decision the job path makes
+    // (the door lists the model and the build has a runner — one-shot or the named
+    // folder), not merely a listing: a model the engine has but cannot run reads as
+    // unavailable, the way the job's fallback note describes it. `null` = not queried.
+    let upscaler_available = catalog::upscaler_runnable(
+        srv.capabilities.as_ref(),
+        cfg.external_engine().is_some(),
+        cfg.upscaler_name().as_deref(),
+        cfg.external_engine().and_then(|e| e.upscalers_dir.as_deref()),
+        cfg.upscaler_file().is_some(),
+    );
     Json(json!({
         "service": { "version": APP_VERSION, "pid": std::process::id(), "uptime_s": s.started.elapsed().as_secs() },
         "server": {
@@ -279,7 +283,7 @@ async fn status(State(s): St) -> Json<Value> {
                 srv.capabilities.as_ref().map(|c| c.text_generation)
             },
         },
-        "upscaler": { "model": cfg.upscaler_name().unwrap_or_else(|| cfg.upscaler_model.clone()), "available": upscaler_available },
+        "upscaler": { "model": cfg.upscaler_name().unwrap_or_else(|| cfg.upscaler_model.clone()), "available": upscaler_available, "external": cfg.external_engine().is_some() },
         "engine": { "release": catalog::engine_tag(), "update_needed": engine_update },
         "profile": { "id": cfg.profile().id, "display_name": cfg.profile().display_name, "source": cfg.profile().source },
         "gpu": gpu,
