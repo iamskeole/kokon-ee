@@ -623,7 +623,7 @@ The running service picks it up within a few seconds without a restart (the
 clean-slate setup on the reference host, 2026-11-23); every browser then signs
 in with it, and it changes the same way.
 
-The container's `/config/config.json` (schema 16) is the external-engine
+The container's `/config/config.json` (schema 19) is the external-engine
 configuration: the service's `externalEngine` points at the **gateway**
 (`http://127.0.0.1:8081/upstream` — alias, not port) and **presents the box
 key** (`externalEngine.apiKey`; a VLM entrypoint that names no key of its own
@@ -677,6 +677,15 @@ VLM entrypoint and the prompt bundle the VLM applies:
   the deployment's data dir (`assets/pup-qwen-native/`, schema 14); the
   service copies the repo assets into the container's `/data/assets/` and
   reads them per job, so a dropped-in replacement applies to the next job
+
+The service trusts the box's own data over its own defaults (task-046
+audit, D-046-1): `vramOverrideMib` (§1) keeps its VRAM planning from being
+blind, a model row's `measuredPeakMib` exempts that model from the 16
+GB-era token budget (engineering notes, "Resolution and upscaling
+policy"), and the door's declared `/capabilities` limits clamp the plan's
+maximum side before a job is sent — the operator sized their door, and the
+job's notes say so when the clamp binds. A cold door, or one that reports
+no limits, is planned from the model row exactly as before.
 
 The lab's two models (click-to-select **MobileSAM**, matte
 **BiRefNet-lite**) run on a **ladder** the service walks per request

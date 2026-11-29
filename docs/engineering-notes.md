@@ -36,7 +36,7 @@ browser UI (React, embedded in the service)      kokon-mcp (MCP, stdio)      scr
 | `catalog.rs` | Pinned downloads the *service box* keeps: upscaler models, the watermark ONNX, the lab GGUFs; the engine build tag |
 | `matting.rs`, `segment.rs` | The lab: in-process GGUF inference (MobileSAM, BiRefNet) and the `kokon-vision` door client |
 | `onnx.rs` | ONNX Runtime for the lab and the watermark (CPU/Vulkan) |
-| `config.rs` | The box settings: engine door, vision door, model entries, sample settings (schema 17) |
+| `config.rs` | The box settings: engine door, vision door, model entries, sample settings (schema 19) |
 | `modelfile.rs` | What a `.gguf` / `.safetensors` file is, read from its header only (used by `/diagnostics`) |
 | `crates/qls-service` | Headless service and stable HTTP API; single instance; lifecycle. `remote.rs`: the embedded browser UI, password sign-in and the LAN listener (rules in `qls_core::remote`) |
 | `src/` | The browser UI (React + TypeScript), served by the service; logic in `src/lib/logic.ts` |
@@ -333,6 +333,30 @@ tier sizes to 4096×2720 under the side cap.
   id could never have routed to the 9B doors anyway); the 9B doors stay with the Qwen 2.1
   pipeline.
 
+## Calibration audit (task-046, 2026-11-27)
+
+The service was born as a bundled product on a 16 GB class card, and most of its calibrations
+carry that era. The audit (full inventory in
+[`tracker/tasks/done/task-046-16gb-calibration-audit.md`](../tracker/tasks/done/task-046-16gb-calibration-audit.md))
+checked every one against the owner's ruling — *trust the box's own data; canned values are
+fallbacks for boxes without data, and they say so* (D-046-1):
+
+- **Measured values** (5070 Ti / 5090 / M2 Pro, each named in its comment): the token-budget
+  anchor and bonus, the untiled-decode estimate, the Vulkan tile, the upscaler tiles and time
+  model. Kept — they are measurements with sources, and on this box the measured-peak rows
+  (D-045-1) bypass the token budget anyway.
+- **Generic fallbacks** (documented as such): the token-budget tiers, the 1 MP decode tile on
+  big cards, the 1 MP standard reference, the canvas-limit defaults, the `16gb` preset label.
+  Kept — a box without data gets a safe default, and the comment says it is one.
+- **Model-card data** (256 px per token, Turbo's 8-step schedule, the Qwen 2.1 official row):
+  not card calibrations at all.
+- **The gap the audit found**: the door's own declared limits (`/capabilities` `limits`) were
+  parsed and ignored. Now, for external engines, the service asks the door (a probe that
+  costs no load) and plans within its declared maximum side, with a note when it binds — the
+  operator's door is the operator's word. A cold or old door (no limits in the reply) is
+  planned from the model row, exactly as before. The bundled path is untouched: that box is
+  the service's own machine, which the 16 GB class defaults describe.
+
 ## Prompt+ (the prompt enhancer)
 
 Optional, off by default. A Qwen3-VL sidecar behind the same gateway as the image model
@@ -428,8 +452,9 @@ fetched by hand.
 
 ## Settings not shown in the UI
 
-In `config.json` (schema 17): `vramOverrideMib` (plan sizes as if the GPU had this much VRAM;
-0 = detect; for testing), `upscaleTileSize` (0 = automatic), `prefixCacheType`,
+In `config.json` (schema 19): `vramOverrideMib` (plan sizes as if the GPU had this much VRAM;
+0 = detect; for a split box it is the accelerator's own total, so the planner is not blind;
+for testing on one box it sizes a smaller card), `upscaleTileSize` (0 = automatic), `prefixCacheType`,
 `eagerLoad`, `sageAttention`, and the dormant fields of earlier schemas (`hardwarePreset`,
 `macEngine`, `serverPort`, `keepServerRunning`, `idleUnloadMinutes`), which no longer act.
 
