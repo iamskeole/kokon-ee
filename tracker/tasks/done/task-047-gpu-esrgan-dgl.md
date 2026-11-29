@@ -107,6 +107,42 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
   Durable path: a small upstream PR to `leejet/stable-diffusion.cpp` moving the two
   enrichment steps before the `workspace_file_access = policy` snapshot (owner to file it;
   the box flag then becomes a harmless duplicate until the doors are rebuilt on the fix).
+- **D-047-4a (PR material, 2026-11-29)** — the PR is drafted for the owner to file. The
+  repo was renamed `leejet/stable-diffusion.cpp` → `leejet/ggml` (same content; GitHub
+  redirects), and the gap is **still present on current master** (`3d0df00`, 21 commits past
+  our `52491bd`; the two later `async_jobs.cpp` commits, #2442/#2444, only changed the output
+  root computation). The fix is a one-statement move: the `workspace_file_access = policy`
+  snapshot goes *after* the three enrichment steps. Safe because the only other readers of
+  the snapshot read `.output` (the media view endpoint, `main.cpp:157`, `routes_sdcpp.cpp:354`),
+  which is initialised identically either way. Patch (against `3d0df00`,
+  `examples/server/async_jobs.cpp`):
+
+  ```diff
+  @@ configure_server_file_access
+       policy                       = {get_model_roots(params), output_root, {}, {}};
+  -    models.workspace_file_access = policy;
+       for (const auto* directory : {&config.lora_model_dir, &config.hires_upscalers_dir})
+           if (!directory->empty())
+               policy.models.push_back(make_model_root(fs::u8path(*directory), false));
+       for (const auto& entry : config.embedding_map)
+           policy.configured_files.insert(model_path_key(fs::weakly_canonical(fs::absolute(fs::u8path(entry.second)))));
+       add_startup_model_sources(policy, config);
+  +    // The DGL context gets a copy of the policy: take the snapshot after the
+  +    // enrichment, or graphs cannot read from --lora-model-dir / --hires-upscalers-dir.
+  +    models.workspace_file_access = policy;
+  ```
+
+  Proposed PR — title: `fix(server): snapshot the DGL file-access policy after the directory
+  enrichment`; body: "The DGL context's file-access policy is a copy of `models.file_access`
+  taken in `configure_server_file_access` before `--lora-model-dir` and `--hires-upscalers-dir`
+  are added to it (and before the embedding-map / startup-model enrichment). A DGL graph that
+  loads a model file from those directories (e.g. an `upscale.dgl` job loading an upscaler `.pth`)
+  fails with `file model read denied`, while the same file reads fine through the regular
+  context, which references the enriched policy. Take the snapshot after the enrichment so both
+  contexts allow the same paths; the media view endpoint only reads `.output` from the snapshot,
+  which is unchanged." Evidence if asked: our box hit it on `52491bd` (DGL upscale job denied
+  the `--hires-upscalers-dir` file; naming the folder as an extra `--model-dir` fixed it, since
+  `get_model_roots` runs before the snapshot), and the box-side stopgap rides on that.
 
 ## acceptance criteria
 
@@ -121,6 +157,7 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
 
 ## blockers
 
-None — done. Remaining follow-up (owner): file the upstream stable-diffusion.cpp PR for
-the file-policy snapshot ordering (D-047-4) and rebuild the doors on it when it lands; the
-live end-to-end through the service runs with the post-048/049 image build.
+None — done. Remaining follow-up (owner): file the upstream `leejet/ggml` PR per D-047-4a
+(the patch and the PR text are in that entry) and rebuild the doors on it when it lands (the
+`--model-dir` stopgap then becomes a harmless duplicate); the live end-to-end through the
+service runs with the post-048/049 image build.
