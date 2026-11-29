@@ -279,6 +279,22 @@ pub struct JobResult {
     pub images: Vec<JobImage>,
     #[serde(default)]
     pub output_format: String,
+    /// Encoded files of a DGL job's result (`describe_dgl_result`): an encoded file as
+    /// base64 when it fits the server's inline budget, an error instead when it doesn't.
+    #[serde(default)]
+    pub media: Vec<DglMedia>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct DglMedia {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mime_type: String,
+    #[serde(default)]
+    pub b64_json: String,
+    #[serde(default)]
+    pub error: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -725,6 +741,63 @@ impl SdcppClient {
                 AppError::new(ErrorCode::GenerationFailed, "Could not read job status.")
                     .detail(format!("HTTP {s}")),
             ),
+        }
+    }
+
+    /// Whether this build of the engine exposes the DGL job API (`/sdcpp/v1/dgl/jobs`,
+    /// stock builds 52491bd and up): a cheap GET on the door's script list — it needs
+    /// the door loaded, never loads one, and 404s on older builds.
+    pub async fn dgl_available(&self) -> bool {
+        let r = self
+            .auth(self.http.get(format!("{}/sdcpp/v1/dgl/scripts", self.base)).timeout(Duration::from_secs(5)))
+            .send()
+            .await
+            .ok();
+        r.is_some_and(|r| r.status().is_success())
+    }
+
+    /// `POST /sdcpp/v1/dgl/jobs`: run one DGL graph on the engine. The current builds
+    /// take only a source string (no script names from outside); the job is polled with
+    /// [`Self::job`] and its encoded outputs come back in the result's `media`.
+    pub async fn dgl_submit(&self, source: &str) -> Result<String, AppError> {
+        let body = serde_json::json!({ "source": source }).to_string();
+        let r = self
+            .auth(
+                self.http
+                    .post(format!("{}/sdcpp/v1/dgl/jobs", self.base))
+                    .header("Content-Type", "application/json")
+                    .body(body)
+                    .timeout(Duration::from_secs(60)),
+            )
+            .send()
+            .await
+            .map_err(unavailable)?;
+        let status = r.status().as_u16();
+        let text = r.text().await.unwrap_or_default();
+        let full = text.clone();
+        let brief = &full[..full.len().min(300)];
+        match status {
+            200 | 202 => serde_json::from_str::<JobAccepted>(&text)
+                .map(|j| j.id)
+                .map_err(|e| {
+                    AppError::new(ErrorCode::Unsupported, "Unexpected reply from the DGL endpoint.").detail(format!("{e}: {brief}"))
+                }),
+            404 => Err(AppError::new(
+                ErrorCode::Unsupported,
+                "This sd-server build has no DGL jobs endpoint.",
+            )
+            .detail(brief.to_string())),
+            400 => Err(AppError::new(
+                ErrorCode::MalformedRequest,
+                "The inference server rejected the DGL script.",
+            )
+            .detail(brief.to_string())),
+            429 => Err(AppError::new(ErrorCode::QueueFull, "The inference server queue is full.").detail(brief.to_string())),
+            _ => Err(AppError::new(
+                ErrorCode::GenerationFailed,
+                "The inference server returned an error.",
+            )
+            .detail(format!("HTTP {status}: {brief}"))),
         }
     }
 
@@ -1368,5 +1441,61 @@ mod tests {
         let client = SdcppClient::new_url(format!("http://127.0.0.1:{port}"));
         let _ = client.job("j1").await;
         assert!(!raw.await.unwrap().to_ascii_lowercase().contains("authorization"), "keyless: no auth header");
+    }
+
+    #[tokio::test]
+    async fn dgl_submit_round_trips_the_source() {
+        // Accepted: the id comes back (202, as the current builds answer).
+        let (port, body) = fake_server(202, "application/json", vec![r#"{"id": "dj-9"}"#.into()], Duration::from_millis(1)).await;
+        let id = SdcppClient::new(port).dgl_submit("fn main() { return {} }").await.unwrap();
+        assert_eq!(id, "dj-9");
+        let sent: serde_json::Value = serde_json::from_str(&body.await.unwrap()).unwrap();
+        assert_eq!(sent["source"].as_str(), Some("fn main() { return {} }"));
+        // A build without the endpoint: an unsupported-build error, not a panic.
+        let (port, _) = fake_server(404, "application/json", vec!["Not Found".into()], Duration::from_millis(1)).await;
+        let err = SdcppClient::new(port).dgl_submit("x").await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unsupported);
+        // A rejected script: the server's words travel in the detail.
+        let (port, _) = fake_server(400, "application/json", vec!["script must not have a version header".into()], Duration::from_millis(1)).await;
+        let err = SdcppClient::new(port).dgl_submit("x").await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::MalformedRequest);
+        assert!(err.detail.as_ref().is_some_and(|d| d.contains("version header")));
+    }
+
+    #[tokio::test]
+    async fn dgl_available_tracks_the_endpoint() {
+        let (port, _) = fake_server(200, "application/json", vec![r#"{"scripts": []}"#.into()], Duration::from_millis(1)).await;
+        assert!(SdcppClient::new(port).dgl_available().await, "the scripts list answers: the API is there");
+        let (port, _) = fake_server(404, "application/json", vec!["Not Found".into()], Duration::from_millis(1)).await;
+        assert!(!SdcppClient::new(port).dgl_available().await, "older builds 404 it");
+        let (port, _) = fake_server(500, "application/json", vec!["boom".into()], Duration::from_millis(1)).await;
+        assert!(!SdcppClient::new(port).dgl_available().await, "a broken door reads as no API, not as a failure");
+    }
+
+    #[tokio::test]
+    async fn a_completed_dgl_job_carries_its_media() {
+        // The DGL result: the encoded file as media (its `b64_json` holds the encoded dict).
+        let inner = serde_json::json!({ "data": "AAA", "mime_type": "image/png" }).to_string();
+        let body = serde_json::json!({
+            "id": "dj-9",
+            "status": "completed",
+            "result": {
+                "type": "dict",
+                "outputs": [],
+                "media": [{ "name": "image", "mime_type": "image/png", "b64_json": inner }]
+            }
+        })
+        .to_string();
+        let (port, _) = fake_server(200, "application/json", vec![body], Duration::from_millis(1)).await;
+        let j = SdcppClient::new(port).job("dj-9").await.unwrap();
+        assert_eq!(j.status, BackendJobStatus::Completed);
+        let m = &j.result.as_ref().unwrap().media[0];
+        assert_eq!((m.name.as_str(), m.mime_type.as_str()), ("image", "image/png"));
+        assert_eq!(m.b64_json, inner);
+        // An img_gen-shaped result carries no media: the field defaults.
+        let body = serde_json::json!({ "id": "j1", "status": "completed", "result": { "images": [], "output_format": "png" } }).to_string();
+        let (port, _) = fake_server(200, "application/json", vec![body], Duration::from_millis(1)).await;
+        let j = SdcppClient::new(port).job("j1").await.unwrap();
+        assert!(j.result.as_ref().unwrap().media.is_empty());
     }
 }

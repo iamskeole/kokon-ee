@@ -40,7 +40,7 @@ pub const DEFAULT_REMOTE_PORT: u16 = 39152;
 /// path, D-037-12/13): the serving box runs no ONNX and stores no model files when the
 /// door serves the lab. Deployment-level like the VLM doors: the UI carries no such field,
 /// so a settings save keeps the stored one (`absorb_secrets`).
-const SCHEMA_VERSION: u32 = 19;
+const SCHEMA_VERSION: u32 = 20;
 /// `upscaler_model` value for a plain Lanczos resize (no model).
 pub const LANCZOS: &str = "lanczos";
 /// Upscalers offered in Settings: (file stem, label). Superscale-SP is a setup download, MoSR is
@@ -405,6 +405,14 @@ pub struct ExternalEngine {
     /// 256 and the planner's large-GPU shaped tiles stay off for it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub vae_tile_size: Option<u32>,
+    /// The folder on the engine box where the upscaler models live — the door's own
+    /// `--hires-upscalers-dir` (schema 20, task-047). Current builds run the upscaler as
+    /// a DGL job, and the door's DGL file policy only reaches its model directories, so
+    /// this is the door's own folder, never a service-side copy. The file is the entry's
+    /// name + `.pth`. Unnamed: the upscaler runs on the build's one-shot endpoint when
+    /// it has one (older builds), or the enlargement is a plain resize.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub upscalers_dir: Option<String>,
     /// The VLM (prompt upsampler) of the active pipeline; None = no upsampler.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub vlm: Option<VlmEndpoint>,
@@ -972,6 +980,12 @@ impl AppConfig {
                         // (task-032): the file stays a read-only export for this one version
                         // so a rollback reads it, and the next bump retires it (D-032-1).
                         tracing::debug!("config migrated to schema 18 (projects live in the database; the file stays a read-only export for this version)");
+                    }
+                    if c.schema_version < 20 {
+                        // Additive: the upscaler folder on the engine box (task-047). Old
+                        // files read it as unset, which runs the upscaler on the build's
+                        // one-shot endpoint (or falls back to a plain resize).
+                        tracing::debug!("config migrated to schema 20 (the upscaler folder on the engine box)");
                     }
                     // The official weights are always available as a profile, built for the
                     // configured folder and preset; the active one stays as it is.
@@ -1947,7 +1961,7 @@ mod tests {
         assert!(e.to_string().contains("external engine"), "{:?}", e);
 
         let mut ok = AppConfig::default();
-        ok.external_engine = Some(crate::config::ExternalEngine { vae_tile_size: None,
+        ok.external_engine = Some(crate::config::ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: String::new(),
             model: "kokon-qwen-image-2.1-full".into(),
@@ -2195,7 +2209,7 @@ mod tests {
         // The UI never shows the key fields: a settings save carries empty keys and must
         // not wipe the stored ones (the 2026-11-11 box incident; see `absorb_secrets`).
         let mut stored = AppConfig::default();
-        stored.external_engine = Some(ExternalEngine { vae_tile_size: None,
+        stored.external_engine = Some(ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: "gw-key".into(),
             model: "m-turbo".into(),
@@ -2269,7 +2283,7 @@ mod tests {
             api_key: String::new(),
         };
         let mut stored = AppConfig::default();
-        stored.external_engine = Some(ExternalEngine { vae_tile_size: None,
+        stored.external_engine = Some(ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: "gw-key".into(),
             model: "m-klein-a".into(),
@@ -2308,7 +2322,7 @@ mod tests {
 
         // Switch to the entry that carries neither: VLM and bundle are inherited.
         let mut incoming = stored.clone();
-        incoming.external_engine = Some(ExternalEngine { vae_tile_size: None,
+        incoming.external_engine = Some(ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: "gw-key".into(),
             model: "m-klein-b".into(),
@@ -2328,7 +2342,7 @@ mod tests {
         // the empty value stands and the job fails explicitly instead of
         // writing wrong captions.
         let mut cross = stored.clone();
-        cross.external_engine = Some(ExternalEngine { vae_tile_size: None,
+        cross.external_engine = Some(ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: "gw-key".into(),
             model: "m-qwen".into(),
@@ -2339,7 +2353,7 @@ mod tests {
             prompt_bundle: "pup-qwen".into(),
         });
         let mut to_qwen = cross.clone();
-        to_qwen.external_engine = Some(ExternalEngine { vae_tile_size: None,
+        to_qwen.external_engine = Some(ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: "gw-key".into(),
             model: "m-klein-a".into(),
@@ -2368,7 +2382,7 @@ mod tests {
         assert!(!stock.external_enhancer_configured());
 
         let mut ext = stock.clone();
-        ext.external_engine = Some(ExternalEngine { vae_tile_size: None,
+        ext.external_engine = Some(ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: String::new(),
             model: "m-klein".into(),
@@ -2412,7 +2426,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = AppConfig::default();
         let gw = "http://127.0.0.1:8081";
-        cfg.external_engine = Some(ExternalEngine { vae_tile_size: None,
+        cfg.external_engine = Some(ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: gw.into(),
             api_key: String::new(),
             model: "kokon-turbo".into(),
@@ -2594,7 +2608,7 @@ mod tests {
         );
         // The split box: the engine box holds the file, so the configured name stands
         // without a local copy (task-038, the 2026-11-23 Lanczos fallback).
-        c.external_engine = Some(ExternalEngine { vae_tile_size: None,
+        c.external_engine = Some(ExternalEngine { vae_tile_size: None, upscalers_dir: None,
             gateway: "http://127.0.0.1:8081/upstream".into(),
             api_key: String::new(),
             model: "m".into(),

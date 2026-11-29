@@ -739,9 +739,64 @@ pub fn tile_png_b64(input: &RgbaImage, tile: &Tile) -> AppResult<String> {
     png_b64(&imaging::crop(input, tile.rect))
 }
 
+/// The raw RGB of one tile (base64, for a DGL job's source): the layout of a DGL image
+/// tensor, R,G,B per pixel, row-major, alpha dropped.
+pub fn tile_raw_rgb_b64(input: &RgbaImage, tile: &Tile) -> String {
+    let crop = imaging::crop(input, tile.rect);
+    let mut v = Vec::with_capacity(crop.width() as usize * crop.height() as usize * 3);
+    for p in crop.pixels() {
+        v.push(p[0]);
+        v.push(p[1]);
+        v.push(p[2]);
+    }
+    b64(&v)
+}
+
+/// The DGL source of one upscale job (task-047): the tile inlined as a raw-pixel literal
+/// (the current DGL jobs API takes a source string, there is no image upload), the
+/// upscaler loaded from the engine box's own folder (the door's DGL file policy only
+/// reaches its model directories, `--hires-upscalers-dir` among them), and the encoded
+/// result. The model's native scale (4x) applies: the `factor` argument would only be
+/// cross-checked against it, so it is not sent.
+pub fn dgl_upscale_graph(model_path: &str, tile_size: u32, w: u32, h: u32, rgb_b64: &str) -> String {
+    let path = model_path.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "# version: 0.0.0\nfn main() {{\n  image = tensor::literal(dtype = \"u8\", shape = [3, {w}, {h}], data = \"{rgb_b64}\")\n  model = load_upscaler(\"{path}\", tile_size = {tile_size})\n  return {{image = image::encode(image = upscale(upscaler = model, image = image))}}\n}}\n"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dgl_tile_literal_is_raw_rgb_rows() {
+        // The layout a DGL image tensor expects: R,G,B per pixel, row-major, alpha dropped.
+        let mut img = RgbaImage::new(2, 2);
+        img.put_pixel(0, 0, Rgba([1, 2, 3, 255]));
+        img.put_pixel(1, 0, Rgba([4, 5, 6, 255]));
+        img.put_pixel(0, 1, Rgba([7, 8, 9, 255]));
+        img.put_pixel(1, 1, Rgba([10, 11, 12, 255]));
+        let t = Tile { rect: Rect::new(0, 0, 2, 2), core: Rect::new(0, 0, 2, 2) };
+        let raw = crate::sdcpp::b64_decode(&tile_raw_rgb_b64(&img, &t)).unwrap();
+        assert_eq!(raw, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "the alpha byte stays out");
+        // A cropped tile sends only that rectangle.
+        let t = Tile { rect: Rect::new(1, 1, 1, 1), core: Rect::new(1, 1, 1, 1) };
+        let raw = crate::sdcpp::b64_decode(&tile_raw_rgb_b64(&img, &t)).unwrap();
+        assert_eq!(raw, [10, 11, 12]);
+    }
+
+    #[test]
+    fn the_dgl_graph_is_a_versioned_one_block_script() {
+        let g = dgl_upscale_graph("/home/p/ml/models/sd-cpp/upscalers/4xNomos2_hq_mosr.pth", 256, 2048, 40, "AAAA");
+        assert_eq!(
+            g,
+            "# version: 0.0.0\nfn main() {\n  image = tensor::literal(dtype = \"u8\", shape = [3, 2048, 40], data = \"AAAA\")\n  model = load_upscaler(\"/home/p/ml/models/sd-cpp/upscalers/4xNomos2_hq_mosr.pth\", tile_size = 256)\n  return {image = image::encode(image = upscale(upscaler = model, image = image))}\n}\n"
+        );
+        // A path with a quote or a backslash is escaped, not corrupted.
+        let g = dgl_upscale_graph("/u/a\"b\\c.pth", 128, 8, 8, "B");
+        assert!(g.contains(r#"load_upscaler("/u/a\"b\\c.pth", tile_size = 128)"#), "{}", g);
+    }
 
     #[test]
     fn enhanced_prompt_follows_the_users_words_for_transparency() {
