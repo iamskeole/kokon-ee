@@ -54,6 +54,11 @@ the prompts.
   own resolution list with a true **4K / native 16 MP** tier (new `4k` mode) — and the
   H3 contract itself now keys on the bundle family, not the model id. MTP on the PE is
   ruled out at the source (the makers' release ships no MTP head).
+- task-051: the upscaler runs on both boxes through the service (apollo's config carried
+  no upscaler-folder key, so every upscale was a silent CPU Lanczos — the owner's 1–2 s
+  "slight improvement"); `/status.upscaler.available` is the runnability decision and
+  the Upscale sheet follows it — it names the upscaler when it will run and reads
+  Lanczos only when it really won't.
 - task-041: **MiniMax H3 Image** as a picker entry — the makers' 6-step/no-CFG recipe at
   up to 16 MP (measured to fit a 24 GB card at 4096²), its Prompt+ door the makers' own
   PE fine-tune GGUF (one VLM door serves t2i and edit; the two big doors take turns on

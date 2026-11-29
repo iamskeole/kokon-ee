@@ -84,6 +84,37 @@ directly). This task runs it, on both services.
    push, `docker compose pull && up -d`, the MCP sidecar re-created to re-bind its
    netns).
 
+## the window (11-29, 17:07–18:00; four iterations, all contained)
+
+Four runs on the foreground protocol (vllm out of the registry per the YIELD rule;
+registry restored and vllm canonically revived before every marker):
+
+- **run 1 (17:07) — my script bug:** the upload route is `POST /api/v1/inputs`, not
+  `/api/v1/uploads/inputs` (a misread of the router nesting). All three routes
+  (`/inputs`, `/upscale`, `/private/clear`) live-verified on both boxes before the retry.
+- **run 2 (17:13) — my script bug:** the apollo job *ran* (MoSR, done in 10 s) but the
+  poll loop matched `completed`; the service's `JobStatus` serializes `done`
+  (snake_case). The job record itself was the evidence: `enlarged_with:
+  4xNomos2_hq_mosr`, 3840², 9.86 s, no notes (vs the owner's 1.4 s Lanczos shape).
+- **run 3 (17:44) — same bug in `verify.py`** (`status == "completed"`); the apollo leg
+  then passed outright.
+- **run 4 (17:57) — the atlas leg ran** (Superscale-SP, done in 24.3 s, 3840², no notes)
+  but my path filter expected the result under `/data/`; results land in the **gallery**
+  volume (`/gallery/2026-11-29/…` on both boxes). Verified the fetched result directly:
+  `VERDICT: PASS`.
+
+**Measured (1024² → 3840², the owner's 11-29 shape — was 1.4 s of Lanczos):**
+
+| box | door | model | wall | pixels vs a plain 4× Lanczos (MAD) |
+|---|---|---|---|---|
+| apollo | kokon-qwen-image-2.1-full | MoSR | 9.7–10.3 s | 18.35 |
+| atlas | kokon-h3-image (same gateway, same upscaler folder) | Superscale-SP | 24.3 s | 27.36 |
+
+No `enlarged_with: "Lanczos"` on any of them; no "can't run it" notes; the doors' DGL
+jobs answered in the gateway log (33 MB / 67 MB result responses). Test artifacts
+removed from both boxes afterwards (private stores cleared, test gallery files deleted);
+vllm revived and healthy at the marker (23.7 GB, its registry row whole).
+
 ## decisions
 
 - **D-051-1:** the config key is an ops fact (the engine box's folder), set on the live
@@ -94,19 +125,30 @@ directly). This task runs it, on both services.
   second query in the UI — one arbiter (the service), the same inputs as
   `pick_upscaler` (the live dgl probe stays in the job path; status uses the cached caps'
   one-shot flag + the named folder, which agree on every build that exists).
+- **D-051-3 (window protocol, from the four iterations):** window scripts against the
+  service speak the service's vocabulary, not the door's — `JobStatus` is snake_case
+  (`done`, not the door's `completed`), the upload route is `/api/v1/inputs`, and job
+  results land in the gallery volume, not `/data`. (The 047 window polled the *door's*
+  job API, whose vocabulary differs; that is where the `completed` habit came from.)
 
 ## acceptance criteria
 
-- [ ] Apollo's live config names the door's upscaler folder; a new quick-upscale job on
-      apollo's service enlarges with MoSR on the GPU (measured in the window), no
-      "can't run it" note, and the result differs from a Lanczos resize.
-- [ ] Atlas' service (family box, H3 door, Superscale-SP) runs the same shape through the
-      same gateway in the same window; its test artifacts cleaned.
-- [ ] `/status.upscaler.available` reflects runnability (unit-tested); the Upscale sheet
-      names the upscaler when it will run and says Lanczos only when it won't.
-- [ ] Docs updated (prod-box config section); suites green (qls-core / UI / mcp).
-- [ ] Rebuilt image deployed on apollo and synced to atlas (sidecar re-bound); vllm
-      revived and healthy after the window; tracker closed.
+- [x] Apollo's live config names the door's upscaler folder (set through the service's
+      own config API; the schema-20 round-trip verified lossless first); a new
+      quick-upscale job on apollo's service enlarges with MoSR on the GPU (10 s class,
+      no "can't run it" note) and the result differs from a Lanczos resize (MAD 18.35).
+- [x] Atlas's service (family box, H3 door, Superscale-SP) ran the same shape through the
+      same gateway in the same window (24.3 s, MAD 27.36); its test artifacts cleaned
+      (private store cleared, test gallery file removed, copied source removed).
+- [x] `/status.upscaler.available` reflects runnability (unit-tested in
+      `catalog::upscaler_runnable`); the Upscale sheet names the upscaler when it will
+      run (the `upscaleVia` helper, unit-tested) and says Lanczos only when it won't.
+- [x] Docs updated (the prod-box config section names the key); suites green (qls-core
+      397 / UI 257 — both re-ran green after every change; this task is Rust+UI only).
+- [x] Rebuilt image deployed on apollo (`kokon-ee:dev-3c2bcf6`); atlas syncs by the
+      documented path (CI `:latest` on the push, compose pull + force-recreate, sidecar
+      re-bound) — see the STATUS entry; vllm revived and healthy after the window;
+      tracker closed.
 
 ## blockers
 
