@@ -131,7 +131,7 @@ state of this deployment uses:
 | `sd-cpp/MiniMax/minimax-h3-image/` | the H3 picker entry: DiT `model-Q4_K_M.gguf` (+ `Q4_K_S` VRAM fallback), `p-h3-image_text_encoder_int8_convrot.safetensors` (the in-engine TE), `minimax_h3_image_vae_fp16.safetensors` |
 | `gguf/MiniMax/MiniMax-H3-Image-PE/` | the H3 PUP: the makers' PE fine-tune as Q4_K_M GGUF (16.5 GB) + `mmproj-f16.gguf` (0.93 GB) — door `kokon-pup-h3-image` |
 | `sd-cpp/madebyollin/texture-fix-vae-for-qwen-image-2.1/` | qwen's VAE |
-| `sd-cpp/upscalers/` | hires upscalers (flat, by file stem). The **engine** loads these at request time (`--hires-upscalers-dir`; `POST /sdcpp/v1/upscale` and the hires second pass) — this is the only copy that matters. The service box keeps none: in the split box the service only sends the name, and its Settings' upscaler list is the engine's own report (task-038) |
+| `sd-cpp/upscalers/` | hires upscalers (flat, by file stem). The **engine** loads these at request time (`--hires-upscalers-dir`; `POST /sdcpp/v1/upscale` and the hires second pass) — this is the only copy that matters. On the current build (52491bd) the doors also name the folder as a `--model-dir`: that build takes the DGL jobs' file-access snapshot before `--hires-upscalers-dir` is added to the policy, so a DGL upscale graph cannot read the `.pth` otherwise (the upstream ordering fix is the durable path). The service box keeps none: in the split box the service only sends the name, and its Settings' upscaler list is the engine's own report (task-038) |
 | `gguf/BFL/flux-3-image-klein-pup/` | the PUP fine-tune: `model-Q8_0.gguf`, `model-Q4_K_M.gguf`, `mmproj-F16.gguf` |
 | `gguf/Qwen/Qwen3-VL-8B-Instruct/` | in-engine conditioner for the qwen engine (`model-Q4_K_M.gguf`, `mmproj-F16.gguf`) |
 | `gguf/Qwen/Qwen3-VL-4B-Instruct/` | in-engine conditioner for the klein engine (`model-Q4_K_M.gguf`, `mmproj-Q8_0.gguf`) |
@@ -226,6 +226,7 @@ process *is* the engine):
   --llm_vision models/gguf/Qwen/Qwen3-VL-4B-Instruct/mmproj-Q8_0.gguf
   --vae models/sd-cpp/BFL/flux-3-ae/ae.safetensors
   --hires-upscalers-dir models/sd-cpp/upscalers
+  --model-dir models/sd-cpp/upscalers  # 52491bd: DGL job file policy (see the upscalers row above)
   --flash-attn on --sage-attn --eager-load --max-vram 0 --rng cuda`
 - **qwen** (port from `$1`; one process; the variant picks the DiT): turbo →
   `qwen-image-2.1-turbo/model-Q4_K_M.gguf`, full → `qwen-image-2.1/model-Q8_0.gguf`;
@@ -686,8 +687,10 @@ policy"), and the door's declared `/capabilities` limits clamp the plan's
 maximum side before a job is sent — the operator sized their door, and the
 job's notes say so when the clamp binds. Upscalers on the current build
 run as DGL jobs on the door (task-047): `externalEngine.upscalersDir`
-names the door's own `--hires-upscalers-dir` folder (the door's DGL file
-policy only reaches its model directories), and an enlargement without a
+names the door's own `--hires-upscalers-dir` folder, which the door must
+also name as a `--model-dir` on the current build (52491bd takes the DGL
+file-policy snapshot before the upscaler directory is added to it — the
+upstream ordering fix is the durable path), and an enlargement without a
 named folder falls back to Lanczos with a note that says why. A cold
 door, or one that reports no limits, is planned from the model row exactly
 as before.

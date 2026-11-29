@@ -184,9 +184,13 @@ Lanczos; `upscalePrescale` shrinks the input so x4 lands ~1.41x the target.
 one-shot `/sdcpp/v1/upscale` route in the build's #2404 refactor and run upscaling as a **DGL
 job** (`POST /sdcpp/v1/dgl/jobs`): the service inlines the tile as a raw-pixel literal in the
 graph's source string, names the upscaler file, and decodes the job's encoded media when it
-completes. The door's DGL file policy only reaches the model directories the door itself
-registers (`--hires-upscalers-dir` among them), so on a split box the config names that folder
-(`externalEngine.upscalersDir`, schema 20) and the file is its entry's name + `.pth`. Older
+completes. The door's DGL file policy admits only its `--model-dir` roots and the files it was
+launched with — and on 52491bd the DGL context's snapshot of that policy is taken **before**
+`--hires-upscalers-dir` and `--lora-model-dir` are added to it, so a DGL graph cannot read an
+upscaler on that build unless the door also names the folder as a `--model-dir` (the box's
+kokon image doors do; the upstream ordering fix is the durable path). Hence on a split box the
+config names that folder (`externalEngine.upscalersDir`, schema 20) and the file is its entry's
+name + `.pth`. Older
 builds (the bundled Kokon engine) still run the one-shot endpoint; `pick_upscaler` chooses per
 build, and the Lanczos fallback stays with a note that names what's missing (the new
 listed-but-not-runnable case: the door has the model but the build can't run it without the

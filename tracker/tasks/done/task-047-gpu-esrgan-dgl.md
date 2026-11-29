@@ -94,19 +94,33 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
   a TERM/INT/HUP trap both restore the config and kick a detached (setsid) revival, so the
   marker means "the runtime is back"; a minimal setsid backstop (`watch.sh`, protocol item
   3) acts only if the window is hard-killed without restoring.
+- **D-047-4 (window result, 2026-11-29)** — PASS. Measured on the H3 door (52491bd), one
+  1024² tile → 4096² PNG, `tile_size = 768`, inline media: Superscale 30 s cold / 28 s
+  warm, MoSR 7 s — the 17-second-class GPU upscale is back (the 11-27 one-shot figure was
+  17.8 s on the old build; the DGL path adds the job round-trip). The window first hit a
+  real gap in this build: `configure_server_file_access` (examples/server/async_jobs.cpp)
+  copies the DGL context's file-access policy *before* `--hires-upscalers-dir` (and
+  `--lora-model-dir`) are added to it, so a DGL graph gets `file model read denied` for
+  the upscaler (job `job_1a226e9a502_00000000`, first window). Box-side stopgap (committed
+  in the ml repo, all four kokon image doors): the folder is also named as `--model-dir`,
+  which is exactly what the DGL policy admits (the flag is policy-only in this build).
+  Durable path: a small upstream PR to `leejet/stable-diffusion.cpp` moving the two
+  enrichment steps before the `workspace_file_access = policy` snapshot (owner to file it;
+  the box flag then becomes a harmless duplicate until the doors are rebuilt on the fix).
 
 ## acceptance criteria
 
-- [ ] A DGL ESRGAN job runs on the current doors on this box (measured in a window;
-  17-second-class at the service's real factors).
-- [ ] The service's enlarge path uses it when the door supports it; notes honest on both
+- [x] A DGL ESRGAN job runs on the current doors on this box — measured in the 11-29
+  window on the H3 door: Superscale 30 s cold / 28 s warm, MoSR 7 s per 1024² → 4096²
+  tile (D-047-4); outputs decoded and pixel-verified.
+- [x] The service's enlarge path uses it when the door supports it; notes honest on both
     paths; Lanczos fallback intact for doors without DGL; the `has_upscaler` gate corrected
-    to the current caps shape.
-- [ ] Tests (mocked dgl/jobs round-trip), suites green, docs updated (engineering-notes
-    upscaler section, fresh-box upscaler pin).
+    to the current caps shape (`pick_upscaler`).
+- [x] Tests (mocked dgl/jobs round-trip), suites green, docs updated (engineering-notes
+    upscaler section incl. the 52491bd policy gap, fresh-box upscaler pin + `--model-dir`).
 
 ## blockers
 
-None — window GO (owner 2026-11-29). The live end-to-end *through the service* (new image
-+ an Upscale action) is deliberately deferred to the post-048/049 image build: the
-direct-door measurement is the acceptance criterion, and the service path is unit-tested.
+None — done. Remaining follow-up (owner): file the upstream stable-diffusion.cpp PR for
+the file-policy snapshot ordering (D-047-4) and rebuild the doors on it when it lands; the
+live end-to-end through the service runs with the post-048/049 image build.
