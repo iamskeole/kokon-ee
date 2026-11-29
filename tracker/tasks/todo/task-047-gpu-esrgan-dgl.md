@@ -67,6 +67,25 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
     or the build reports the one-shot `upscale` → older builds, the bundled engine). The
     dead `image_upscale` flag no longer decides; the listed-but-not-runnable case gets its
     own note (fresh-box doc names the folder).
+- **D-047-3 (the window, 2026-11-29)** — the acceptance window is a dash job-script pair,
+  `/tmp/kokon047/window.sh` + `watch.sh` (both `sh -n` clean): (1) swap the gateway config
+  so `qwen3.8-27b` leaves the registry (its alias, its set, its model entry — 32 lines
+  commented; the swapped copy parses as valid YAML: 29 models, no dangling `v`), because
+  the daemon resurrects registry models by re-running their cmd (11-03: three inside a pair
+  window) and a successful config edit stops the loaded vllm, freeing the card; (2) load the
+  H3 door through the gateway — readiness is its checkEndpoint `/sdcpp/v1/capabilities` (an
+  sd door has no `/v1/completions`); (3) run three DGL jobs in the service's exact graph
+  format — a 1024² tile, `tile_size = 768` (`planner::upscale_tile` on this 24 GB box),
+  Superscale twice, MoSR once (the first of each model pays the load); (4) restore the
+  config and revive vllm canonically (a 1-token `/v1/completions` that triggers the daemon's
+  cmd and blocks until it answers); (5) write DONE last. YIELD rule in force: with vllm out
+  of the registry, any vllm process appearing mid-window is a human reclaiming the GPU — the
+  job dies cleanly, restores the registry, and leaves the healthy vllm alone (the 033 boot
+  script *attaches to* a healthy instance on its port, so a later daemon boot cannot
+  clobber a manual one). The session must be on `qwen-direct` for the window: that provider
+  did not exist on this box (11-03's 18020 was the old layout); it was added to
+  `~/.pi/agent/models.json` pointing at vllm's own port `127.0.0.1:9128/v1` (vLLM is
+  keyless) — backup `models.json.pre-047`.
 
 ## acceptance criteria
 
@@ -81,4 +100,7 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
 ## blockers
 
 None. The window needs this session on qwen-direct first (the H3 door cannot share the
-24 GB card with vllm, which serves this session — the protocol's yield rule).
+24 GB card with vllm, which serves this session — the protocol's yield rule) and the owner
+to say go. The live end-to-end *through the service* (new image + an Upscale action) is
+deliberately deferred to the post-048/049 image build: the direct-door measurement is the
+acceptance criterion, and the service path is unit-tested.
