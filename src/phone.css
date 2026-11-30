@@ -257,10 +257,14 @@ html.keyboard .composer-wrap.phone { padding-bottom: 8px; }
 .lib-seg { padding: 3px; border-radius: 15px; }
 .lib-seg button { height: 34px; border-radius: 12px; font-size: 14px; font-weight: 520; }
 .lib-body { flex: 1; min-height: 0; position: relative; }
-.lib-scroll { position: absolute; inset: 0; overflow-y: auto; padding: 4px 16px calc(112px + env(safe-area-inset-bottom)); }
+/* A list that scrolls only up and down. overflow-x: hidden is the belt: whatever an older
+   WebKit does to a child (the 11 Pro's untrimmed titles, below), the list cannot scroll
+   sideways — it clips. */
+.lib-scroll { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 16px calc(112px + env(safe-area-inset-bottom)); }
 .lib-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 14px; }
 @media (min-width: 540px) { .lib-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.lib-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; -webkit-touch-callout: none; animation: rise 0.55s var(--ease) backwards; }
+/* max-width: 100%: a card can never grow past its track, whatever its children claim */
+.lib-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; text-align: left; -webkit-touch-callout: none; animation: rise 0.55s var(--ease) backwards; }
 .lib-card:nth-child(2) { animation-delay: 0.04s; }
 .lib-card:nth-child(3) { animation-delay: 0.08s; }
 .lib-card:nth-child(4) { animation-delay: 0.12s; }
@@ -273,8 +277,13 @@ html.keyboard .composer-wrap.phone { padding-bottom: 8px; }
 .lib-card.picked .lib-cover { transform: scale(0.93); }
 .lib-cover .pick-mark { left: auto; right: 10px; top: 10px; width: 26px; height: 26px; z-index: 2; }
 .lib-card.picked .pick-mark { background: var(--invert-bg); color: var(--invert-text); box-shadow: 0 0 0 2px var(--invert-text); }
-.lib-card-title { padding: 0 6px; font-size: 15px; font-weight: 600; letter-spacing: -0.015em; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lib-card-sub { padding: 0 6px; font-size: 13px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Explicit block width, not the flex's implicit blockify-and-stretch: the 11 Pro's home-screen
+   WebKit (iOS 18 generation) resolved these spans to the text's max-content — untrimmed, spilling
+   into the neighbouring card and giving the list its phantom sideways scroll. width: 100% +
+   min-width: 0 is the same idiom as the project title pill above; healthy browsers get the exact
+   box the stretch gave (the global box-sizing is border-box). */
+.lib-card-title { display: block; width: 100%; min-width: 0; padding: 0 6px; font-size: 15px; font-weight: 600; letter-spacing: -0.015em; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-card-sub { display: block; width: 100%; min-width: 0; padding: 0 6px; font-size: 13px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-private { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; padding: 14px 10px 14px 16px; border-radius: 24px; background: var(--invert-bg); color: var(--invert-text); font-size: 13.5px; line-height: 1.35; }
 .lib-private > svg { flex: none; }
 .lib-private > span { flex: 1; min-width: 0; opacity: 0.85; }
