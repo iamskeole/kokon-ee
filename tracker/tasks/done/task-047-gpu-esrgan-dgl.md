@@ -173,8 +173,11 @@ this operation: `src/api/templates/upscale.dgl` — `load_upscaler(model_path, t
 
 ## blockers
 
-None — done. Remaining follow-up (owner, when kicked): the upstream fix is **merged**
-(`52e1a658`, D-047-4a/D-047-4b) — the box moves to the new build on the owner's word: rebuild
-the four image doors on current master, drop the `--model-dir` stopgap, one DGL upscaler window
-without it as the proof; live end-to-end through the service runs with the post-048/049 image
-build (already live on both boxes).
+None — done, and the D-047-4b follow-up is done too (executed 2026-11-30 on the owner's
+word): the box rebuilt to `0915ceba` (the 2026-12-01 tip, first build carrying the merged
+`52e1a658`), the `--model-dir` stopgap dropped from all four image door scripts, and the
+proof window ran without it — card at 4 MiB before the job, so the H3 door cold-loaded on
+the new build; MoSR, 8.9 s, 1024² → 3840², MAD 18.35 vs a plain 4× Lanczos, no denial
+note; vllm revived (1-token 200 in 76 s) before the marker. Rollback binaries kept as
+`build/bin/sd-server.bak-52491bd` / `sd-cli.bak-52491bd`; the ml pin and the docs gap note
+updated in the same pass.
