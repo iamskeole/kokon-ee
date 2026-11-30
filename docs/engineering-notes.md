@@ -187,11 +187,17 @@ Lanczos; `upscalePrescale` shrinks the input so x4 lands ~1.41x the target.
 one-shot `/sdcpp/v1/upscale` route in the build's #2404 refactor and run upscaling as a **DGL
 job** (`POST /sdcpp/v1/dgl/jobs`): the service inlines the tile as a raw-pixel literal in the
 graph's source string, names the upscaler file, and decodes the job's encoded media when it
-completes. The door's DGL file policy admits only its `--model-dir` roots and the files it was
-launched with — and on 52491bd the DGL context's snapshot of that policy is taken **before**
-`--hires-upscalers-dir` and `--lora-model-dir` are added to it, so a DGL graph cannot read an
-upscaler on that build unless the door also names the folder as a `--model-dir` (the box's
-kokon image doors do; the upstream ordering fix is the durable path). Hence on a split box the
+completes. The DGL context gets a snapshot of the door's file policy
+(`--model-dir` roots and the files it was launched with); on builds
+through 52491bd that snapshot was taken **before** `--hires-upscalers-dir`
+and `--lora-model-dir` were added, so a DGL graph could not read an
+upscaler unless the door also named the folder as a `--model-dir` — the
+box's kokon image doors carried that stopgap until the upstream ordering
+fix landed (`leejet/stable-diffusion.cpp` #2466, merged `52e1a658` on
+2026-11-29), and the box moved to `0915ceba` on 2026-11-30 with the
+stopgap retired, proven by a window on the new build without it (card at
+4 MiB, the H3 door cold-loaded, MoSR 8.9 s for 1024² → 3840², no
+denial note). Hence on a split box the
 config names that folder (`externalEngine.upscalersDir`, schema 20) and the file is its entry's
 name + `.pth`. Older
 builds (the bundled Kokon engine) still run the one-shot endpoint; `pick_upscaler` chooses per
@@ -284,8 +290,9 @@ in the box config as `recommendedSettings` on the model entry — data, not code
   requests and the matrix does both swaps: PE boots (evicting whatever held the card),
   answers, the DiT boots (evicting the PE), the 6 steps run. No router machinery; the
   journal of one job shows both evictions. A plain (no Prompt+) job never touches the PE.
-- **The 52491bd origin gate.** That build's server rejects requests whose `Host`/origin
-  it does not know (`server_access.cpp` → `Request origin is not allowed`). The gateway's
+- **The origin gate (the 52491bd generation and up; live on 0915ceba).** The server rejects
+  requests whose `Host`/origin it does not know (`server_access.cpp` → `Request origin is not
+  allowed`). The gateway's
   reverse proxy preserves the client `Host` (`apollo.local:8081`), so every DiT boot
   script passes `--cors-origins http://apollo.local:8081,https://apollo.local:8081` —
   without it the capability probe (and every job) 403s at the door. The gateway itself

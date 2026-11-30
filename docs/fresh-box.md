@@ -131,7 +131,7 @@ state of this deployment uses:
 | `sd-cpp/MiniMax/minimax-h3-image/` | the H3 picker entry: DiT `model-Q4_K_M.gguf` (+ `Q4_K_S` VRAM fallback), `p-h3-image_text_encoder_int8_convrot.safetensors` (the in-engine TE), `minimax_h3_image_vae_fp16.safetensors` |
 | `gguf/MiniMax/MiniMax-H3-Image-PE/` | the H3 PUP: the makers' PE fine-tune as Q4_K_M GGUF (16.5 GB) + `mmproj-f16.gguf` (0.93 GB) — door `kokon-pup-h3-image` |
 | `sd-cpp/madebyollin/texture-fix-vae-for-qwen-image-2.1/` | qwen's VAE |
-| `sd-cpp/upscalers/` | hires upscalers (flat, by file stem). The **engine** loads these at request time (`--hires-upscalers-dir`; `POST /sdcpp/v1/upscale` and the hires second pass) — this is the only copy that matters. On the current build (52491bd) the doors also name the folder as a `--model-dir`: that build takes the DGL jobs' file-access snapshot before `--hires-upscalers-dir` is added to the policy, so a DGL upscale graph cannot read the `.pth` otherwise (the upstream ordering fix is the durable path). The service box keeps none: in the split box the service only sends the name, and its Settings' upscaler list is the engine's own report (task-038) |
+| `sd-cpp/upscalers/` | hires upscalers (flat, by file stem). The **engine** loads these at request time (`--hires-upscalers-dir`; `POST /sdcpp/v1/upscale` and the hires second pass) — this is the only copy that matters. (Builds through 52491bd took the DGL jobs' file-access snapshot before `--hires-upscalers-dir` was added to the policy, so the doors then also named the folder as a `--model-dir`; the upstream ordering fix — #2466, merged `52e1a658` — removed the need, and the box's doors dropped it when they moved to `0915ceba` on 2026-11-30.) The service box keeps none: in the split box the service only sends the name, and its Settings' upscaler list is the engine's own report (task-038) |
 | `gguf/BFL/flux-3-image-klein-pup/` | the PUP fine-tune: `model-Q8_0.gguf`, `model-Q4_K_M.gguf`, `mmproj-F16.gguf` |
 | `gguf/Qwen/Qwen3-VL-8B-Instruct/` | in-engine conditioner for the qwen engine (`model-Q4_K_M.gguf`, `mmproj-F16.gguf`) |
 | `gguf/Qwen/Qwen3-VL-4B-Instruct/` | in-engine conditioner for the klein engine (`model-Q4_K_M.gguf`, `mmproj-Q8_0.gguf`) |
@@ -178,9 +178,10 @@ task vs the makers' one-user-message edit assembly) is mode-driven, not
 door-driven — the H3 picker entry names the PE for **both** `vlm` and
 `vlmVision`. Two deployment pins: on a **split box** (the service without
 `nvidia-smi`) the service's config carries `vramOverrideMib` (the
-accelerator's total) so the planner is not blind; and on the 52491bd
+accelerator's total) so the planner is not blind; and on the 52491bd-and-up
 generation of the sd-cpp build the DiT scripts pass `--cors-origins`
-with the gateway's public host (that build's origin gate 403s any other
+with the gateway's public host (that generation's origin gate 403s any
+other
 `Host` — the gateway preserves the client's), which older builds simply
 ignore. The PE's GGUF carries no MTP module, so the door runs without
 speculative decoding.
@@ -226,7 +227,6 @@ process *is* the engine):
   --llm_vision models/gguf/Qwen/Qwen3-VL-4B-Instruct/mmproj-Q8_0.gguf
   --vae models/sd-cpp/BFL/flux-3-ae/ae.safetensors
   --hires-upscalers-dir models/sd-cpp/upscalers
-  --model-dir models/sd-cpp/upscalers  # 52491bd: DGL job file policy (see the upscalers row above)
   --flash-attn on --sage-attn --eager-load --max-vram 0 --rng cuda`
 - **qwen** (port from `$1`; one process; the variant picks the DiT): turbo →
   `qwen-image-2.1-turbo/model-Q4_K_M.gguf`, full → `qwen-image-2.1/model-Q8_0.gguf`;
@@ -240,7 +240,7 @@ process *is* the engine):
   --sigmas minimax-h3-image --steps 6 --scheduler euler --cfg 1
   --offload-to-cpu --max-vram 24` — the card's recipe as launch defaults
   (6 NFE, no CFG, the PDD sigma schedule), plus `--cors-origins` for the
-  52491bd origin gate (above).
+  origin gate (the 52491bd generation and up; above).
 - **the H3 PE** (port from `$1`): `llama-server -m
   models/gguf/MiniMax/MiniMax-H3-Image-PE/MiniMax-H3-Image-PE.Q4_K_M.gguf
   --mmproj …/MiniMax-H3-Image-PE.mmproj-f16.gguf --jinja --reasoning on
@@ -687,11 +687,12 @@ policy"), and the door's declared `/capabilities` limits clamp the plan's
 maximum side before a job is sent — the operator sized their door, and the
 job's notes say so when the clamp binds. Upscalers on the current build
 run as DGL jobs on the door (task-047): `externalEngine.upscalersDir`
-names the door's own `--hires-upscalers-dir` folder, which the door must
-also name as a `--model-dir` on the current build (52491bd takes the DGL
-file-policy snapshot before the upscaler directory is added to it — the
-upstream ordering fix is the durable path), and an enlargement without a
-named folder falls back to Lanczos with a note that says why. A cold
+names the door's own `--hires-upscalers-dir` folder (builds through
+52491bd forced the door to name it as a `--model-dir` too — their DGL
+file-policy snapshot predated the upscaler directory; the upstream fix
+#2466 removed the need, and the box moved to `0915ceba` on 2026-11-30
+with the stopgap retired), and an enlargement without a named folder
+falls back to Lanczos with a note that says why. A cold
 door, or one that reports no limits, is planned from the model row exactly
 as before.
 
