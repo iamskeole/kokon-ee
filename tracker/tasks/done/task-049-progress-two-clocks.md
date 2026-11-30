@@ -91,12 +91,12 @@ decides when it goes out to `GabrieleLozupone/kokon`.
 - **D-049-1 (2026-11-29):** no new service field — `JobView.started_at` (stamped when the
   job leaves the queue, already in the JSON) is the anchor; the whole fix is UI-side, so
   the upstream PR needs no service half.
-- **D-049-2 (2026-11-29):** the draft PR is open — `GabrieleLozupone/kokon#65`, from
+- **D-049-2 (2026-11-29; un-drafted by the owner 2026-11-30):** the PR is open and ready
+  for review — `GabrieleLozupone/kokon#65`, from
   `iamskeole/kokon:one-clock-per-job` (the repo's old fork, unarchived for this; the branch
   is the fork's `88e586f` re-committed onto upstream master `0.13.0` as one plain commit,
-  the two UI files only — the tracker files stay out of it). It is a draft; it goes out
-  (or not) when the owner says so. The CLA bot will ask `iamskeole` to sign on the PR
-  (not on the allowlist).
+  the two UI files only — the tracker files stay out of it). The CLA bot will ask
+  `iamskeole` to sign on the PR (not on the allowlist). Not merged as of 2026-11-30.
 
 ## blockers
 
