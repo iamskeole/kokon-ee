@@ -1,6 +1,6 @@
 # Status
 
-**Updated 2026-11-29.** This page is the fork's view. The upstream project's status (its
+**Updated 2026-11-30.** This page is the fork's view. The upstream project's status (its
 releases, its issues) is the origin's; the working state **of this fork** — what is in
 progress, next, the parked triggers — is [tracker/STATUS.md](../tracker/STATUS.md), which
 supersedes this page, and the current task is always the oldest file in
@@ -24,6 +24,14 @@ the prompts.
 
 ## Recently shipped on this fork
 
+- task-053: **the Projects tab on a phone's older WebKit** — on the owner's iPhone 11 Pro
+  (iOS 18 generation, the home-screen app) the card titles rendered at their full length —
+  untrimmed, overlapping the neighbouring card — and that overflow gave the list a horizontal
+  scroll it should never have. The identical build renders correctly on the iPhone 12 mini
+  (iOS 26), so the fix removes the implicit steps in the title's width chain (explicit block
+  width on the title and sub, a capped card, and the list clips sideways): the layout no
+  longer relies on a WebKit step that older engines drop. The 11 Pro's re-test on the new
+  image confirms it.
 - task-052: **the Reference detail row is Auto** — it used to be 1 MP / Full
   (1 MP the default: a calibration from the 16 GB era, which on this 24 GB box
   unknowingly gave the model a 1 MP downscale of your photo on ordinary edits). It
