@@ -151,6 +151,46 @@ box pins (see the ml repo's engine pins) and hold for any compatible release.
   uncalibrated estimate of an external model is hidden (the UI says "time known after the
   first image") until that model's own first measured job.
 
+## Verified on the owner's engine box (RTX 3090, 24 GB)
+
+Phase-level timings from the gateway's journal (sd-server logs `sampling` / `condition`
+/ `vae decode` per job) during the 2026-11-29 A/B battery; both qwen doors run the Q8_0
+7.64 GB file here (the Turbo section's 4.2 GB Q4 is the new-box default, the ml repo pins
+Q8), all doors with flash attention on their DiT (H3: diffusion + VAE only) and the 256 px
+VAE pin.
+
+- **qwen-full (40 steps, CFG 1) is at the expected speed for this card**: 1.34 / 4.03 /
+  8.69 s/step at 1024²/1536²/2048² — ≈1.2–1.3× the repo's 5070 Ti reference curve (1.0 /
+  3.1 / 7.4 at CFG 1), i.e. where a 3090 (936 GB/s vs 1.31 TB/s) should sit on it. 93% of
+  the job is DiT sampling; decode execution is ~1 s at the 256 px tiles. So 1536² ≈ 3 min
+  and 2048² ≈ 6 min are the true cost, not a misconfiguration (owner's ruling 2026-11-30:
+  leave the doors as is — no knob on this card is holding them back).
+- **The turbo door runs ≈1.4–1.6× slower per step than the full door at the same size**
+  (1.83 / 5.73 / 13.51 vs 1.34 / 4.03 / 8.69 s/step), despite byte-identical Q8_0 weights
+  and identical door flags: a property of the distilled turbo weights on this card, not of
+  the setup. If turbo ever feels disproportionately slow, that is the thing to profile
+  upstream — full behaves.
+- **Reference overhead on qwen-full edits (2 MP ref)**: ×1.24 / ×1.31 / ×1.44 over T2I at
+  1024²/1536²/2048² (1.66 / 5.30 / 12.47 s/step) — consistent with the planner's
+  `1 + 0.12·ref_tokens/tokens` guidance factor.
+- **One-time costs after an idle unload** (600 s TTL): door load ≈3–6 s (eager, NVMe),
+  then a first-build VAE decode graph of 5.7 / 13.7 / 25.5 s at 1024²/1536²/2048² (cached
+  per size within the process) plus the condition graph. The first image after idle runs
+  10–30 s over the steady-state estimate; inherent to this build's graph construction,
+  not a setting.
+- **Reference encoding is H3's big edit cost**: its int8 12B text encoder re-encodes the
+  reference every job — ≈35 s condition graph per 2 MP-ref edit job (text-only ≈8.6 s);
+  qwen refs go through the 8B mmproj in a few seconds, klein's 4B path in well under a
+  second. Budget for it on heavy H3 multi-MP edit work.
+- **SageAttention is available but not enabled here**: the pinned build has `--sage-attn`
+  and the 3090 (SM86) qualifies for the SM80+ path, but the four kokon boot scripts omit
+  it, so the prefix cache auto-resolves to F16 (its max without sage; q8_0 would only save
+  ≈2 GB at a 2 MP ref, no speed). The task-044 1.4–1.5× figure was measured on a 5070 Ti
+  (Sage 2 / FP8-V); this card gets the weaker SM80 path (INT8 Q/K, FP16 V), so the
+  realistic expectation is single-digit-to-~15% on the sampling phase. Owner's ruling
+  2026-11-30: not worth a gateway restart — revisit only if a future build lands Sage 2
+  on SM86.
+
 ## Resolution and upscaling policy
 
 Every job runs a single diffusion pass at the working size (Auto: ~1 MP for Fast, ~1.5K for
