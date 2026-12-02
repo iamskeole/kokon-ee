@@ -1,6 +1,6 @@
 # Status
 
-**Updated 2026-11-30.** This page is the fork's view. The upstream project's status (its
+**Updated 2026-12-02.** This page is the fork's view. The upstream project's status (its
 releases, its issues) is the origin's; the working state **of this fork** — what is in
 progress, next, the parked triggers — is [tracker/STATUS.md](../tracker/STATUS.md), which
 supersedes this page, and the current task is always the oldest file in
@@ -24,6 +24,16 @@ the prompts.
 
 ## Recently shipped on this fork
 
+- task-054: **a hung engine recovers in seconds, and a fresh deployment ships its committed prompt bundles.**
+  A generation can still hit the engine's own failure mode (a buffer allocation the stock
+  engine cannot make under a fully-loaded card — it then stops answering mid-job). The
+  service now recognises that state (the engine's door loaded and registered, but silent) and
+  recycles it through the box's gateway: the user sees “The inference server was loaded but
+  stopped answering; it was restarted. Try again.”, the card frees immediately instead of
+  waiting out the engine's idle timeout, and the retry runs on a fresh engine. A deployment's
+  data dir also receives the committed prompt bundles automatically at start (existing files
+  always win, so an operator replacement is a file drop, no redeploy) — a fresh box no
+  longer runs Prompt+ on the built-in fallback without knowing why.
 - task-053: **the Projects tab on a phone's older WebKit** — on the owner's iPhone 11 Pro
   (iOS 18 generation, the home-screen app) the card titles rendered at their full length —
   untrimmed, overlapping the neighbouring card — and that overflow gave the list a horizontal

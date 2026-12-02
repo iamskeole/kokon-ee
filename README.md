@@ -290,6 +290,11 @@ The engine's request schema is the only thing the service knows about engines
 (`crates/qls-core/src/sdcpp.rs`), and it is stock. Module map and the measured facts:
 [docs/engineering-notes.md](docs/engineering-notes.md).
 
+If the engine ever stops answering in the middle of a job (its own failure mode under a
+fully-loaded card), the service recognises it, restarts it through the gateway, and tells
+you plainly that it was restarted — one retry is all it takes, and the card is not held by
+a dead engine.
+
 ## Use it from your AI agent
 
 Kokon ships an [MCP](https://modelcontextprotocol.io) server (`mcp/`): a small TypeScript
