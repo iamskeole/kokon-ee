@@ -1,0 +1,138 @@
+# Task-059 (PARKED — trigger-based) — the qwen PUP↔DiT eviction dance: make the qwen PUPs exclusive with the qwen DiTs (the H3 pattern)
+
+**Created:** 2026-12-02, late night — the owner, after the post-q8/057/058 VRAM table,
+chose to **see how the new setup behaves first** before deciding. **Do not start this
+task unless the trigger below is real.** Nothing here is deployed.
+
+## Why it exists (the pressure corner)
+
+The 12-02 hang (task-054) fired in a **co-resident** state: turbo DiT at 2K sampling
+with the i2i PUP resident ≈ 22 GB on the 24.5 GB card. The sd-cpp buffer bug is a
+pressure-mode failure, so that job shape sits in the regime where it fired even with
+headroom to spare. The q8 KV (056/058) trimmed ~0.7 GB off the PUPs, but the qwen
+doors' at-rest *weights* are untouched — and the picture got worse in one respect:
+the turbo door went Q8 on 11-28 (`9e38931`), so the imgpeak-039 turbo row (at-rest
+10,434 MiB / 2K peak 14,134) is the **Q4-era** door. Current turbo at-rest ≈ 14 GB
+(DiT 7.64 + TE 5.8 + VAE + framework), which puts **both** qwen doors' 2K-edit + PUP
+shape at or above the 24,564 MiB ceiling (full: 13.7 + 7.4 at-rest + 2K-class
+activations; turbo: ≈14 + 7.4 + activations). **No current-build (0915ceba)
+measurement exists for either qwen DiT** — first move 0.
+
+## The design (H3-style exclusion, qwen only; klein untouched)
+
+The matrix has **no explicit membership lists**: a model is in a set because its
+*variable* appears in a set expression. Sets have **subset semantics** (selecting a
+set says those models are *allowed* to coexist; it does not start all of them); an OR
+branch picks **one alternative per state**; the solver considers states containing
+the requested model and takes the **lowest cost** for running models not in the mask
+(i.e. it prefers keeping what is running) — `llama-swap/internal/matrix/doc.go`.
+
+The H3 doors already prove the shape live: `h3: "h3 & s & kv"` /
+`h3p: "ph & s & kv"` — separate bare sets, no cross-membership → a PUP request
+evicts a resident DiT, a DiT request evicts a resident PUP, and the service is
+already written for it (the yaml comment: "PE caption first, then the DiT").
+
+The change (owner's scope: both qwen DiTs; klein stays co-resident):
+
+```
+qwen-t: "qt & (p | pt | pi | e | e4) & s & kv"  →  "qt & (e | e4) & s & kv"
+qwen-f: "qf & (p | pt | pi | e | e4) & s & kv"  →  "qf & (e | e4) & s & kv"
+new  qwen-pt: "pt & s & kv"    # qwen t2i PUP — the h3p shape
+new  qwen-pi: "pi & s & kv"    # qwen i2i PUP
+```
+
+- A qwen job becomes: PUP request → bare state (the PE) → DiT request → PUP evicted,
+  DiT loads → sampling without 5.7–7.4 GB of PUP resident.
+- Klein's set keeps `(p | pt | pi | e | e4)` → the klein↔PUP co-residency (a designed
+  feature: flavor switches reload only the engine) survives, and while klein is
+  running a `pt`/`pi` request still lands in the klein state (keeping `k` running is
+  cheaper than the bare state).
+- e2b/e4b stay in the qwen DiT states (042-coex proved those co-residencies
+  harmless: peaks 18–19 GB).
+- **The 24 h qwen PUP TTLs (057) become moot once this lands** — a PUP never
+  survives its job (its on-card life is the PE window) — so they revert to 600 s in
+  the same edit (the owner's retention rule: 24 h is for what coexists in one
+  workflow; the qwen PUPs no longer coexist with anything). The DiT 600 s TTLs keep
+  their janitor role either way.
+- **Latency cost (measured, not estimated):** the DiT load is no longer hidden under
+  the PE, and a job that reuses a PUP after its TTL pays one PUP reload. Both loads
+  are seconds on a warm page cache (12-02 journal: a 9B PUP boots in 7 s; task-041:
+  the 12 GB H3 DiT loaded and did 6 steps in 19 s). Budget ≈ 10–30 s per job,
+  against 3–8 GB of headroom per job — the owner's call, recorded in the trigger.
+
+## The TE (the encoding half — the owner's question, answered)
+
+Each qwen DiT door carries its **text encoder inside the image model**:
+**Qwen3-VL-8B-Instruct** (`--llm` Q4_K_M, 4.7 GB + `--llm_vision` mmproj-F16,
+1.1 GB ≈ 5.8 GB) — all on the GPU: the scripts pin `--backend/--params-backend
+cuda0` and carry no offload. (The H3 door's `--offload-to-cpu` is a different
+thing: a boolean weight-*residency* flag — weights in RAM, streamed into VRAM
+when needed — and it is **dormant** on this box: `--eager-load` + `--max-vram 24`
+with the daemon-drained card puts the whole 18.3 GB on the card at boot, and the
+measured peaks prove the TE is resident and computed on the GPU (1 MP peak
+18.2 GB ≈ the full weights sum, which only works with the TE on the card; 16 MP
+22.3–22.6 GB = weights + ~4 GB of activations; the 19 s 1024² 6-step run has no
+CPU-encoding gap). The 11-26 `--backend te=cuda0` pin was the actual fix — without
+it the whole H3 model ran on CPU.) It encodes the PUP's caption into
+conditioning during sampling and vision-encodes references for i2i — the
+*prompting* is the PUP's job; this is the encoding half. It is **not** a separate
+door and cannot be evicted separately: it loads and unloads with the DiT, and it is
+~40 % of the door's at-rest. If this dance stays parked, **moving the qwen TE's
+compute to the CPU** (`--backend te=cpu`, the deprecated `--clip-on-cpu` pattern)
+is the alternative lever for the same ~5 GB — that is its own task (A/B cost: the
+TE runs once per job — a CPU forward of an 8B model; an estimate, unmeasured
+here).
+
+## What the planner already does (the 1 MP references — the owner's screenshot)
+
+task-052's `ReferenceDetail::Auto` (the `#[default]`) resolves **per job**: Full only
+when the branch's fit probe shows it costs the render nothing, else Standard (1 MP)
+— the UI's "(1 MP now)" label is that resolution (the owner's 01:48 screenshot, a
+2496×3360 edit, is exactly this firing). An explicit **Full** is a pass-through (no
+probe) — the owner's escape hatch, and the one reference shape that pushes the
+2K-edit corner furthest; even then the *sequence* stays inside the token budget
+(the canvas pays, the references fit) — so the residual risk is in the at-rest
+weights + PUP, which is what this task (or the TE offload) addresses.
+
+## Trigger (when this stops being parked)
+
+The owner's observation of the post-q8/057/058 setup decides. It enters `todo/`
+when any of:
+
+1. a pressure-mode failure in a qwen job (the 12-02 buffer bug, an OOM, a hang) at a
+   2K-class shape, or
+2. first move 0's re-measurement confirms turbo-Q8 or full 2K-edit + PUP at/above
+   the 24,564 MiB ceiling, or
+3. the owner simply says do it.
+
+## First moves
+
+0. **Re-measure the current-build qwen doors** (imgpeak-039 style, one window, vLLM
+   evicted): turbo (Q8) and full — at-rest, 2K t2i peak, and the danger shape (2K
+   edit + refs + i2i PUP co-resident peak). Record in this file; the 11-25 turbo row
+   is Q4-era and the full row predates the 52491bd→0915ceba engine move.
+1. Stage `llama-swap.yaml.staged-059` **from the live file** (the basinkv session
+   co-edits it — the 057 disclosure applies), validator (`config is valid: N model(s),
+   0 peer(s)`), atomic swap, wait for `configuration reloaded`, re-seed `.last-good`.
+2. In-window proof: `pt`/`pi` requests → journal target states with **no** qwen DiT;
+   `qt`/`qf` requests → `evict=[the PUP]`; one real small t2i and one edit through
+   each; one klein job whose PUP is still co-resident (unchanged behaviour); then
+   unload, revive vLLM, marker last.
+3. Commit the yaml in the ml repo (co-edit disclosure), close the task, update
+   STATUS.
+
+## blockers
+
+- The basinkv session's next valid swap rewrites the same file — the 059 window
+  stages from whatever is live at dispatch and discloses.
+- The turbo-Q8 at-rest has never been measured (the 11-25 row is Q4-era); the
+  danger-corner math is inferred until first move 0 lands.
+
+## decisions
+
+- D-059-1 (owner, 2026-12-02 late night): the dance — both qwen DiTs, klein
+  unchanged — is **parked pending the observation period**; nothing is deployed now.
+- D-059-2: if the dance lands, the qwen PUP TTLs revert 86400 → 600 in the same edit
+  (moot under exclusion; the retention rule is co-residency-scoped).
+- D-059-3: the qwen TE **compute** offload (`--backend te=cpu`) is a separate
+  parked idea, not part of this task.
