@@ -1,11 +1,11 @@
 # Task-057 — PUP retention 24 h (the qwen pair) + the H3 PUP's stale context metadata, one gateway-config window
 
-**Status: TODO** (the owner's 12-02 decision: "24 h for whatever needs to coexist
-for a specific workflow / pipeline, not across". Mechanism confirmed in task-056's
-amendment: the sets' `(p | pt | pi)` is a *branch* — at most one qwen PUP is ever
-resident, a PUP request structurally evicts the sibling — so 24 h per-PUP TTLs are
-exactly workflow-scoped retention with no new co-residency state. No matrix
-surgery needed.)
+**Status: DONE** (deployed 12-02 21:05 UTC, window `057-ttl-24h`, DONE in 91 s — the
+owner's 12-02 decision: "24 h for whatever needs to coexist for a specific workflow /
+pipeline, not across". Mechanism confirmed in task-056's amendment: the sets'
+`(p | pt | pi)` is a *branch* — at most one qwen PUP is ever resident, a PUP request
+structurally evicts the sibling — so 24 h per-PUP TTLs are exactly workflow-scoped
+retention with no new co-residency state. No matrix surgery needed.)
 
 ## Scope
 
@@ -55,3 +55,23 @@ None. The full-box reset pauses the session's vLLM for the reload + revival
   PUPs) structurally unreachable, so plain per-model TTLs implement the rule
   exactly; no set changes. H3/klein PUPs stay 600 (dance-only / smallest door,
   bad economics); turbo stays 600 (shared-across unit).
+
+## Done (12-02, 21:05–21:07 UTC)
+
+- Staged `llama-swap.yaml.staged-057` (the three blocks above), validated with the
+  daemon binary (`config is valid: 33 model(s), 0 peer(s)`), window `057-ttl-24h`
+  (long form): atomic swap at 21:05:19 → `configuration reloaded` 21:05:27 →
+  `.last-good` re-seeded → **proof**: 1-token through each qwen PUP — both cold-
+  booted with task-056's `-np 1` + q8 KV flags and served real completions (194 /
+  216 tok/s) — and `/running` reported `ttl=86400` (the i2i proof request evicted
+  the t2i PUP on arrival — the branch exclusivity, live, again) → both PUPs
+  unloaded, card drained to 1 MiB, vLLM revived with a real 200, marker last.
+  DONE in 91 s. Committed `f42ecff` in the ml repo.
+- **Co-edit disclosure:** the basinkv exploration session (the owner's overnight
+  autonomous windows, `_exploration/basinkv/`) edits this same file. My swap wiped
+  the bk doors it had just landed; it re-landed them after my window. The daemon
+  did not reload them (no reload journal line after 21:05:27 — it runs the 33-
+  model config proven here; the bk doors come live on that session's next valid
+  swap, which is its own full-reset window). Its in-flight doors were captured in
+  `f42ecff` (disclosed in that message); none of its staged files or jobs were
+  touched.
