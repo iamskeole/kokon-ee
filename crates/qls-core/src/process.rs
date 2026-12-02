@@ -239,11 +239,16 @@ impl ServerManager {
             |c: &Capabilities| c.model_matches(Path::new(&ext.model_name)) && c.supports_img_gen();
         // Quick probe: if the right engine is already up, the answer comes in a few ms and
         // the gateway is not even asked to load anything.
-        if let Ok(caps) = client.capabilities(Duration::from_secs(3)).await {
-            if compatible(&caps) {
+        let quick = client.capabilities(Duration::from_secs(3)).await;
+        match quick {
+            Ok(caps) if compatible(&caps) => {
                 self.adopt_external(&caps, cfg);
                 return Ok(caps);
             }
+            Err(_) if self.hung_engine(&client, &ext.model).await => {
+                return Err(self.recycle_hung_engine(&client, ext).await);
+            }
+            _ => {}
         }
         // The gateway holds a different model (or none) and is now loading ours: make the
         // switch visible instead of pretending the old one is still the right one.
@@ -276,6 +281,38 @@ impl ServerManager {
                 Err(e)
             }
         }
+    }
+
+    /// A loaded engine answers a probe in milliseconds. If the quick probe did
+    /// not answer and the gateway says the model is loaded and ready, the engine
+    /// is hung (a wedged worker thread keeps the port and its health answers
+    /// alive while every real call stalls): left alone, the gateway's idle TTL
+    /// holds the zombie on the card for its whole window, and every job after
+    /// it hangs the same way. A second strike, then recycle. A model still
+    /// *loading* is not hung — its port is simply not up yet — so it falls
+    /// through to the normal long wait.
+    async fn hung_engine(&self, client: &SdcppClient, model: &str) -> bool {
+        client.capabilities(Duration::from_secs(5)).await.is_err()
+            && client.model_loaded_in_gateway(model).await == Some(true)
+    }
+
+    /// Ask the gateway to unload a hung engine and return the job's error. The
+    /// unload is best-effort: a failure just leaves the model's idle TTL as
+    /// the (slower) fallback.
+    async fn recycle_hung_engine(&self, client: &SdcppClient, ext: &ExternalEngine) -> AppError {
+        let ok = client.unload_model(&ext.model).await.is_ok();
+        tracing::warn!(
+            "engine {} was loaded but stopped answering; gateway unload {}",
+            ext.model,
+            if ok { "done" } else { "failed (the idle TTL is the fallback)" }
+        );
+        let e = AppError::new(
+            ErrorCode::ServerUnavailable,
+            "The inference server was loaded but stopped answering; it was restarted. Try again.",
+        )
+        .detail("The engine's port was open but it never answered a probe, so the gateway was asked to unload it.");
+        self.mark_lost(e.clone());
+        e
     }
 
     /// Registers a reachable external engine as the service's server without owning it.
@@ -457,6 +494,85 @@ mod tests {
         }
     }
 
+    /// A fake gateway in front of a loaded-but-hung engine: `/running` lists the
+    /// model as ready, `/api/models/unload/{model}` answers 200, and the door's
+    /// own `/sdcpp/v1/capabilities` accepts the connection but never answers —
+    /// the hung engine's port stays open.
+    async fn hung_gateway_server(
+        model: &str,
+        conns: usize,
+    ) -> (u16, tokio::sync::oneshot::Receiver<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let running = serde_json::json!({ "running": [ { "model": model, "state": "ready" } ] }).to_string();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let model = model.to_string();
+        tokio::spawn(async move {
+            let mut seen = Vec::new();
+            for _ in 0..conns {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 8192];
+                loop {
+                    let n = sock.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if String::from_utf8_lossy(&req).contains("\r\n\r\n") {
+                        break;
+                    }
+                }
+                let head = String::from_utf8_lossy(&req).to_string();
+                let first = head.lines().next().unwrap_or_default().to_string();
+                seen.push(first.clone());
+                let is_unload = first.contains(&format!("/api/models/unload/{model}"));
+                let (status, body) = if is_unload {
+                    (200, "{}".to_string())
+                } else if first.contains("/running") {
+                    (200, running.clone())
+                } else {
+                    // The engine door: accept and stay silent (hung).
+                    continue;
+                };
+                let head = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                if sock.write_all(head.as_bytes()).await.is_err() {
+                    break;
+                }
+                let _ = sock.flush().await;
+            }
+            let _ = tx.send(seen);
+        });
+        (port, rx)
+    }
+
+    #[tokio::test]
+    async fn ensure_ready_recycles_a_loaded_engine_that_never_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = ServerManager::new(dir.path().to_path_buf());
+        let (port, reqs) = hung_gateway_server("model-a", 4).await;
+        let cfg = external_cfg(
+            format!("http://127.0.0.1:{port}/upstream"),
+            "qwen-image-2.1-turbo-Q4_K_M.gguf",
+        );
+        let t0 = std::time::Instant::now();
+        let e = m.ensure_ready(&cfg).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::ServerUnavailable);
+        assert!(e.message.contains("restarted"), "{}", e.message);
+        assert_eq!(m.status().state, ServerState::Error);
+        // The whole failure took the two probe strikes, not the 15-minute load wait.
+        assert!(t0.elapsed() < Duration::from_secs(30), "fast-fail: {}", t0.elapsed().as_secs());
+        let seen = reqs.await.unwrap();
+        let unloads = seen.iter().filter(|l| l.contains("/api/models/unload/model-a")).count();
+        assert_eq!(unloads, 1, "the hung door was recycled through the gateway: {seen:?}");
+    }
+
     #[tokio::test]
     async fn external_engine_caps_are_remembered_and_restored() {
         let dir = tempfile::tempdir().unwrap();
@@ -565,12 +681,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let m = ServerManager::new(dir.path().to_path_buf());
         let name = "qwen-image-2.1-turbo-Q4_K_M.gguf";
-        let port = slow_caps_server(name, Duration::from_millis(3500), 2).await;
+        let port = slow_caps_server(name, Duration::from_millis(3500), 3).await;
         let cfg = external_cfg(format!("http://127.0.0.1:{port}"), name);
         let mgr = m.clone();
         let handle = tokio::spawn(async move { mgr.ensure_ready(&cfg).await });
-        // The quick probe (3s) has timed out; the long ensure is waiting on the "load".
-        tokio::time::sleep(Duration::from_millis(3600)).await;
+        // The quick probe (3s) and the second strike (5s) both waited out a slow
+        // load (the fake answers at 3.5s per request); the long ensure is now
+        // waiting on its own "load".
+        tokio::time::sleep(Duration::from_millis(7500)).await;
         let st = m.status();
         assert_eq!(
             st.state,

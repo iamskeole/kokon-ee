@@ -495,6 +495,70 @@ impl SdcppClient {
         &self.base
     }
 
+    /// The gateway behind an `/upstream/{model}` door: the gateway root and the
+    /// model id the door serves. `None` for a client pointed at a bare engine
+    /// (a bundled box) or a door whose path is not the router's `/upstream/`
+    /// form.
+    pub fn gateway_parts(&self) -> Option<(&str, &str)> {
+        let scheme_end = self.base.find("://")? + 3;
+        let rest = &self.base[scheme_end..];
+        let host_end = rest.find('/')?;
+        let root = &self.base[..scheme_end + host_end];
+        let path = &rest[host_end + 1..];
+        let mut segs = path.split('/');
+        let head = segs.next()?;
+        let model = segs.next()?;
+        (segs.next().is_none() && head == "upstream" && !model.is_empty()).then_some((root, model))
+    }
+
+    /// Whether the gateway reports the model as loaded now (its `/running`
+    /// list). `None` when this client is not a gateway door or the gateway does
+    /// not answer in time — callers treat `None` as "unknown".
+    pub async fn model_loaded_in_gateway(&self, model: &str) -> Option<bool> {
+        let (root, _) = self.gateway_parts()?;
+        let r = self
+            .auth(self.http.get(format!("{root}/running")).timeout(Duration::from_secs(5)))
+            .send()
+            .await
+            .ok()?;
+        if !r.status().is_success() {
+            return None;
+        }
+        let v: serde_json::Value = r.json().await.ok()?;
+        v.get("running")?
+            .as_array()?
+            .iter()
+            .find(|m| m.get("model").and_then(|x| x.as_str()) == Some(model))
+            .and_then(|m| m.get("state").and_then(|x| x.as_str()))
+            .map(|s| s == "ready")
+    }
+
+    /// Ask the gateway to unload a model now: the daemon stops the model's
+    /// process group (SIGTERM, then SIGKILL on its own timeout), freeing the
+    /// card long before the model's idle TTL would. This is the only way a
+    /// *loaded but hung* engine leaves the card quickly — its port keeps
+    /// answering health checks, so no timeout can tell it is dead. Best-effort
+    /// by design; `Ok` even when the gateway does not know the model.
+    pub async fn unload_model(&self, model: &str) -> Result<(), AppError> {
+        let (root, _) = self
+            .gateway_parts()
+            .ok_or_else(|| AppError::new(ErrorCode::Unsupported, "this engine has no gateway to recycle it through."))?;
+        let r = self
+            .auth(self.http.post(format!("{root}/api/models/unload/{model}")).timeout(Duration::from_secs(60)))
+            .send()
+            .await
+            .map_err(unavailable)?;
+        // 404 = the model is not in the gateway's registry: nothing to unload.
+        if r.status().as_u16() == 404 {
+            return Ok(());
+        }
+        if !r.status().is_success() {
+            return Err(AppError::new(ErrorCode::ServerUnavailable, "The gateway would not unload the engine.")
+                .detail(format!("HTTP {}", r.status())));
+        }
+        Ok(())
+    }
+
     pub async fn capabilities(&self, timeout: Duration) -> Result<Capabilities, AppError> {
         let r = self
             .auth(self.http.get(format!("{}/sdcpp/v1/capabilities", self.base)).timeout(timeout))

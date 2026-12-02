@@ -1805,8 +1805,26 @@ impl Engine {
                             // A gateway that keeps failing for half a minute is down, not
                             // flaky: say so plainly and fail the job.
                             if failing.elapsed() > Duration::from_secs(30) {
+                                // An engine that has been silent for over a minute is hung,
+                                // not slow: recycle it through the gateway now, so the card
+                                // is free for the next job instead of waiting out the
+                                // model's idle TTL (the daemon owns the process; the gateway
+                                // is the only way to stop it). Best-effort.
+                                let mut recycled = false;
+                                if let Some(model) = cfg.external_engine.as_ref().map(|ext| ext.model.clone()) {
+                                    recycled = tokio::time::timeout(Duration::from_secs(15), client.unload_model(&model))
+                                        .await
+                                        .ok()
+                                        .and_then(|r| r.ok())
+                                        .is_some();
+                                }
                                 let why = e.detail.clone().map(|d| format!("{} {d}", e.message)).unwrap_or_else(|| e.message.clone());
-                                let mk = || AppError::new(ErrorCode::ServerUnavailable, "The engine stopped answering mid-job.")
+                                let message = if recycled {
+                                    "The engine stopped answering mid-job; the inference server was restarted. Try again."
+                                } else {
+                                    "The engine stopped answering mid-job."
+                                };
+                                let mk = || AppError::new(ErrorCode::ServerUnavailable, message)
                                     .suggest("Check the engine box and the gateway; the next job retries the load.")
                                     .detail(why.clone());
                                 self.server.mark_lost(mk());
