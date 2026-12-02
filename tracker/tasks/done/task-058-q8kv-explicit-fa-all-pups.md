@@ -99,8 +99,17 @@ the injection, as designed), the card exclusively the job's (at-rest
 samples perfectly stable both arms). Result: **baseline 0/3 and candidate
 0/3 format slips** — and the slips are all the *same phenomenon*:
 
-**The H3 27B PE has two output modes for the same prompt and picks
-stochastically at temp 1.0**: (a) the instructed JSON object, (b) bare
+**CORRECTION (same night, after the owner pointed at git): the mode
+flip was a harness gap, not a model property.** The service enforces the
+H3 PE's reply per request (task-042): the makers' strict json_schema in
+the request body, which the pinned llama.cpp compiles to a GBNF grammar
+scoped to the output (thinking stays free) — `vlm.rs` `chat_turn`, the
+schema from the bundle's `t2i/request_params.json` (hash-verified). The
+058-h3-retest `ab.py` sent a bare system + one-line prompt with NO
+schema, i.e. the pre-042, prompt-only shape — so it measured the mode
+flip the grammar exists to eliminate. The boot scripts never carried the
+grammar (the H3 script has one commit in the ml repo, none of them a
+grammar) — nothing was removed from them.: (a) the instructed JSON object, (b) bare
 prose (2 candidate runs: everything in the thinking block, final content
 empty). Proof it is mode-sampling, not a quantization effect: the prose in
 this window is nearly word-for-word the caption *inside* the JSON objects
@@ -124,3 +133,39 @@ confirmed clean (21466 -> 19318 MiB, stable x3 both arms).
 2. **Ship q8 on the tie** (0/3 vs 0/3 + the clean measurement + the mode
    is a model property, not a dtype property).
 3. **Leave H3 on f16** (the rule as written: the A/B never *won*).
+## final state (closed) — all four PUP doors q8 KV + explicit -fa on
+
+The re-test with the PRODUCTION-faithful turn (makers' system + task
+template spliced, card sampling, thinking kwargs as native JSON types,
+the strict schema) was 3/3 in-contract `finish=stop` on BOTH arms
+(subjects preserved), so the comparison is clean: q8 KEEPS. At rest
+21466 -> 19318 MiB (-2148). The H3 script is live (dacc3283) and
+committed in the ml repo.
+
+Door | q8 KV | at-rest saving | A/B evidence
+qwen t2i | yes (056) | -408 MiB | 055: 4/4 JSON, same speed
+qwen i2i | yes (056) | -716 MiB | 055: 4/4 JSON, same speed
+klein    | yes (058) | -408 MiB | 058: 4/4 captions, same speed
+H3       | yes (058) | -2148 MiB | 058 re-test: 3/3 grammar-locked both arms
+
+~3.6 GiB of at-rest VRAM off the card across the PUP group; no measured
+quality or speed cost on any door.
+
+## audit (owner-requested): what the service sends per PUP family
+
+- H3: `chat_turn` with `json_schema` + `chat_template_kwargs` (the only
+  grammar-locked door; edit turn the same when the edit params file is
+  present — it is, hash-verified; the makers' edit workflow is
+  unpublished so the envelope is ours).
+- qwen t2i/i2i (9B): `chat()` — no schema, no kwargs, by design (the
+  makers' qwen contract has no params file; the native loader has no
+  params mechanism). Thinking is ON but routed to a separate
+  `reasoning_content` field (2.6-3.2 k chars/run measured) — it never
+  touches the JSON envelope. `decode_native` = strip_think + tolerant
+  JSON trim, no raw-text fallback: a prose flip would be a clean
+  job-level PUP failure, not silent degradation; 8/8 across 055/057
+  including q8. Locking it down would be a bundle + loader extension
+  (optional feature, never a bug found).
+- klein (BFL): plain caption, greedy sampling, thinking pinned OFF in
+  the boot script (`--chat-template-kwargs '{"enable_thinking":false}'`),
+  `strip_think` backstop in the engine text path. No footgun.
