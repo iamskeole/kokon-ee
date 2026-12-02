@@ -12,6 +12,7 @@ chrono = { version = "0.4.45", features = ["serde"] }
 dirs = "7.0.0"
 futures-util = "0.3.34"
 hex = "0.4.3"
+include_dir = "0.7.4"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }
 png = "0.18.1"
 # Fast stickers (matting.rs): ONNX Runtime on the CPU, linked in from pyke's prebuilt binaries.

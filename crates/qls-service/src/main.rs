@@ -252,6 +252,14 @@ async fn run(args: Vec<String>) {
     }
     let _guard = init_logging(&dir);
 
+    // The committed prompt bundles (the BFL set, Kokon's own PE prompts): the service
+    // reads its bundles per job from the data dir, so a fresh box materialises them
+    // there once at start; an operator's copy always wins.
+    let created = qls_core::pup::materialize_bundled(&dir);
+    if !created.is_empty() {
+        tracing::info!("materialised the committed prompt bundles {created:?} into {}", dir.join("assets").display());
+    }
+
     let cfg = AppConfig::load();
     // The product is the box: without a gateway door there is no engine to adopt, and a
     // stock upstream config must not boot a service that can only fail per job.

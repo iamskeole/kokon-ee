@@ -370,6 +370,54 @@ pub fn load(dir: &Path) -> Result<PupBundle, AppError> {
     load_prompt_json(dir)
 }
 
+/// The committed prompt bundles, embedded at build time so the service can
+/// ship them to any deployment: `pup` (the BFL contract set) and `pup-qwen`
+/// (Kokon's own PE prompts). Third-party bundles (the native PE fine-tunes',
+/// `pup-h3`) are never embedded: their text is the makers' contract and stays
+/// in the operator's data dir only.
+mod embedded_bundles {
+    pub static PUP: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/pup");
+    pub static PUP_QWEN: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/pup-qwen");
+}
+
+/// Materialise the committed bundles into `<data_dir>/assets/` once, at
+/// service start: the service reads its bundles per job from the data dir,
+/// and a fresh box (image or bare binary) ships with none. A folder the
+/// operator already placed there wins — an existing file is never
+/// overwritten, so a dropped-in replacement (a refreshed BFL set, a private
+/// Qwen variant) keeps applying to every job. Returns the bundle folders
+/// written (for the log line).
+pub fn materialize_bundled(data_dir: &Path) -> Vec<String> {
+    let assets = data_dir.join("assets");
+    if std::fs::create_dir_all(&assets).is_err() {
+        return Vec::new();
+    }
+    let mut created = Vec::new();
+    for (name, tree) in [("pup", &embedded_bundles::PUP), ("pup-qwen", &embedded_bundles::PUP_QWEN)] {
+        let dir = assets.join(name);
+        if dir.exists() {
+            continue; // the operator's copy (or a previous start) wins
+        }
+        if std::fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        for f in tree.files() {
+            let p = dir.join(f.path());
+            if p.exists() {
+                continue;
+            }
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if std::fs::write(&p, f.contents()).is_err() {
+                continue;
+            }
+        }
+        created.push(name.to_string());
+    }
+    created
+}
+
 /// The native PE family: a `manifest.json` plus the system-prompt files it
 /// names and a `LICENSE` in the folder.
 fn load_native(dir: &Path) -> Result<PupBundle, AppError> {
@@ -822,6 +870,43 @@ mod tests {
     }
 
     #[test]
+    fn materialize_writes_the_missing_bundles_and_they_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = materialize_bundled(dir.path());
+        assert_eq!(created, vec!["pup".to_string(), "pup-qwen".to_string()]);
+        // The materialised set parses identically to the committed one (the
+        // committed set itself is hash-pinned by the test below).
+        let mat = load(&dir.path().join("assets/pup")).expect("the materialised BFL bundle loads");
+        let bfl = mat.bfl().expect("complete");
+        let com = load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pup")).expect("the committed BFL bundle loads");
+        let cbfl = com.bfl().expect("complete");
+        assert_eq!(
+            bfl.t2i, cbfl.t2i,
+            "the materialised t2i must equal the committed one (len mat={}, com={})",
+            bfl.t2i.len(),
+            cbfl.t2i.len()
+        );
+        assert!(load(&dir.path().join("assets/pup-qwen")).is_ok(), "the Qwen bundle loads");
+        // A second start writes nothing new (the folders already exist).
+        assert_eq!(materialize_bundled(dir.path()), Vec::<String>::new(), "idempotent");
+    }
+
+    #[test]
+    fn materialize_never_touches_an_operators_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let pup = dir.path().join("assets/pup");
+        std::fs::create_dir_all(&pup).unwrap();
+        std::fs::write(pup.join("operator-note.txt"), b"the operator's copy").unwrap();
+        let created = materialize_bundled(dir.path());
+        assert_eq!(created, vec!["pup-qwen".to_string()], "only the missing bundle is written");
+        assert_eq!(
+            std::fs::read_dir(&pup).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).collect::<Vec<_>>(),
+            vec![std::ffi::OsString::from("operator-note.txt")],
+            "the operator's folder is left exactly as placed"
+        );
+    }
+
+    #[test]
     fn a_bundle_without_its_request_formats_is_a_clean_error_naming_the_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -1084,5 +1169,26 @@ mod tests {
         .unwrap();
         let b = load(dir.path()).unwrap();
         assert_eq!(b.qwen_system(ResolvedMode::Generate), Some(FAKE_T2I));
+    }
+#[test]
+    fn the_embedded_bundles_match_the_committed_files() {
+        for (name, tree) in [("pup", &embedded_bundles::PUP), ("pup-qwen", &embedded_bundles::PUP_QWEN)] {
+            let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(name);
+            let mut got: Vec<String> = tree
+                .files()
+                .map(|f| format!("{}:{}", f.path().display(), sha(&String::from_utf8_lossy(f.contents()))))
+                .collect();
+            let mut want = Vec::new();
+            for e in std::fs::read_dir(&src).unwrap() {
+                let e = e.unwrap();
+                if e.file_type().unwrap().is_file() {
+                    let raw = std::fs::read(e.path()).unwrap();
+                    want.push(format!("{}:{}", e.file_name().to_string_lossy(), sha(&String::from_utf8_lossy(&raw))));
+                }
+            }
+            got.sort();
+            want.sort();
+            assert_eq!(got, want, "the embedded {} bundle equals the committed folder", name);
+        }
     }
 }

@@ -2104,7 +2104,7 @@ impl Engine {
                 .ok_or_else(|| {
                     AppError::new(
                         ErrorCode::InvalidConfig,
-                        "this pipeline has no prompt bundle configured: set its promptBundle to the BFL bundle (the deployment ships the bundle in its data dir's assets folder)",
+                        "this pipeline has no prompt bundle configured: set its promptBundle to the BFL bundle (the service materialises it into the deployment's data dir at start)",
                     )
                 })?;
             Some(crate::pup::load(&dir)?)
@@ -2120,7 +2120,7 @@ impl Engine {
                 .ok_or_else(|| {
                     AppError::new(
                         ErrorCode::InvalidConfig,
-                        "this model runs on the makers' PE captions: set its promptBundle (the deployment ships the pup-h3 bundle in its data dir's assets folder)",
+                        "this model runs on the makers' PE captions: set its promptBundle (the deployment must carry the pup-h3 bundle in its data dir's assets folder; docs/fresh-box.md)",
                     )
                 })?;
             Some(crate::pup::load(&dir)?)

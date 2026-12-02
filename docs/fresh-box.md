@@ -673,11 +673,14 @@ VLM entrypoint and the prompt bundle the VLM applies:
   fallback; not named at all → the serving box runs the in-process ONNX
   copies (the single-box mode). Absent or partial in older schemas migrates
   cleanly (the service upgrades the file to 16 on save).
-- prompt bundles: the committed asset bundles under
-  `crates/qls-core/assets/` (`pup`, `pup-qwen`), plus the native bundle in
-  the deployment's data dir (`assets/pup-qwen-native/`, schema 14); the
-  service copies the repo assets into the container's `/data/assets/` and
-  reads them per job, so a dropped-in replacement applies to the next job
+- prompt bundles: the committed asset bundles (`pup`, the BFL contract set, and
+  `pup-qwen`, Kokon's own PE prompts) are embedded in the service and
+  materialised into the deployment's data dir (`/data/assets/`) at start — a
+  fresh box needs nothing. The native and makers' bundles (schema 14,
+  `assets/pup-qwen-native/`, `assets/pup-h3/`) are third-party text and are
+  never embedded: the operator places them in the same folder. The service
+  reads the data dir per job and never overwrites a folder it finds there,
+  so a dropped-in replacement applies to the next job
 
 The service trusts the box's own data over its own defaults (task-046
 audit, D-046-1): `vramOverrideMib` (§1) keeps its VRAM planning from being
