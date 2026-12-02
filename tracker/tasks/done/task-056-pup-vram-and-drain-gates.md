@@ -91,6 +91,17 @@ nvidia-smi each way, plus a 2-prompt × 2-config T2I rewrite A/B through the gat
   workflow switch costs the same single PUP boot as today. H3/klein PUPs stay at
   600 (their workflows are dance-only: the H3 PE and DiT never co-reside, 19 + 21
   > 24).
+- **D-056-4 (12-02, correction after the owner's question): FA was never *off* on
+  these doors.** This build (b12498) defaults `-fa` to **AUTO**, which compiles to
+  `flash_attn = true` + `auto_fa` (backend-decided) — i.e. every PUP door (f16
+  included) already ran the FA kernel on CUDA (`llama-context.cpp:322-323`). The q8
+  change altered only the KV *dtype*; the only code interaction is a lock, not a
+  switch: a quantized V cache **requires** FA (AUTO → force ENABLED with an info
+  line; explicit `-fa off` + quantized V = hard error, `llama-context.cpp:4544-4553`).
+  So the 055 A/B is a *clean single-variable* test (KV quantization under an
+  identical FA kernel) — which strengthens, not weakens, its quality-clean result.
+  Any speed estimate must attribute everything to the halved KV bytes per token;
+  there is no kernel-change contribution.
 
 ## Open (non-blocking)
 
