@@ -90,3 +90,37 @@ revert — the live script is the original again).
 
 H3 re-test window (when the box is quiet). If it passes: two-line script
 edit (no config change), same A/B evidence bar, and H3 gets the 2.1 GB.
+
+## re-test window (12-02 night, 058-h3-retest, DONE in 226 s) — harness finding
+
+Run exactly per the owner's fixed protocol: one blocking window, no in-job
+revival (the session's own resumption re-requested vLLM — it came back on
+the injection, as designed), the card exclusively the job's (at-rest
+samples perfectly stable both arms). Result: **baseline 0/3 and candidate
+0/3 format slips** — and the slips are all the *same phenomenon*:
+
+**The H3 27B PE has two output modes for the same prompt and picks
+stochastically at temp 1.0**: (a) the instructed JSON object, (b) bare
+prose (2 candidate runs: everything in the thinking block, final content
+empty). Proof it is mode-sampling, not a quantization effect: the prose in
+this window is nearly word-for-word the caption *inside* the JSON objects
+of the earlier window (same lighthouse, same phrasing). The baseline door
+— the one that works in production — fails this harness 3/3 too, because
+the harness (bare 327-byte system + one-line user prompt) is a weaker
+format anchor than the makers' production turn structure (system + task
+template + reference parts) the service actually sends.
+
+So across all 10 H3 A/B runs: baseline 2/5 JSON, candidate 1/5 JSON —
+indistinguishable (binomial noise at n=5). The 2.1 GB at-rest saving is
+confirmed clean (21466 -> 19318 MiB, stable x3 both arms).
+
+**Decision point (owner's call):**
+1. **One more clean window, production-shaped turns** (the makers' full
+   t2i system + task template, exactly what the service sends — readable
+   from the service's pup-h3 bundle / vlm.rs): the only harness where the
+   baseline is known to pass, i.e. the only valid candidate-vs-baseline
+   test. If both arms 3/3 JSON there, the win is proven and the 2.1 GB
+   ships.
+2. **Ship q8 on the tie** (0/3 vs 0/3 + the clean measurement + the mode
+   is a model property, not a dtype property).
+3. **Leave H3 on f16** (the rule as written: the A/B never *won*).
