@@ -77,23 +77,36 @@ nvidia-smi each way, plus a 2-prompt × 2-config T2I rewrite A/B through the gat
 - **D-056-2 — the daemon is the sole eviction authority; in-script drain gates are
   not allowed to come back.** If a post-kill VRAM-reclamation race ever bites, the
   fix belongs in `doSwap` (one place, all models), not in N boot scripts.
-- **D-056-3 — the PUP TTL stays 600 s until the owner decides.** The 24 h retention
-  option (his proposal) was re-priced with the corrected numbers: the qwen pair warm
-  is 5.7 + 7.4 GiB (both — the qwen-t set co-resides them with turbo, so the 26.9 GB
-  all-three corner exists with any retention longer than the mode-switch interval; it
-  is watchdog-guarded, not eliminated). 600 s bounds that window to mode-switches
-  within ten minutes of each other.
+- **D-056-3 — the PUP TTL is the owner's call (12-02 decision → task-057: 24 h on
+  the qwen pair).** Correction to the draft record: the "26.9 GB all-three corner"
+  never existed — I had read the set's `(p | pt | pi)` as a co-residency union. It is
+  a *branch*: every set state holds at most one PUP, and `Solve` (matrix/program.go)
+  only considers states that contain the requested model, so a t2i request
+  structurally evicts the i2i PUP — no state contains both, it is not a cost
+  preference. The 12-02 journal shows it live: 14:09 i2i → 14:19 t2i → 14:22 i2i,
+  one door resident at a time; "one door per qwen state" is the yaml's own comment.
+  So 24 h per qwen PUP is exactly the owner's rule "24 h for what must coexist in a
+  specific workflow / pipeline, not across" — the across-state is unreachable by
+  construction, the worst co-residency stays DiT + one PUP (19.5–21.2 GB), and a
+  workflow switch costs the same single PUP boot as today. H3/klein PUPs stay at
+  600 (their workflows are dance-only: the H3 PE and DiT never co-reside, 19 + 21
+  > 24).
 
 ## Open (non-blocking)
 
-- **The PUP TTL is the owner's call** (600 s today; 24 h = better retention, wider
-  all-three corner). If changed, it lands in one gateway-config window (the full-reset
-  ritual), batched with:
-- **the H3 PUP's stale `context:` metadata** (yaml says 32768; the script has run
-  `-c 65536` since 11-27 — the 11-24 note's survivor).
-- **the turbo door's false-ready** (surfaced by the window: its `checkEndpoint`
-  `/sdcpp/v1/capabilities` answered 1 s after boot start, before the 13.8 GB load; the
-  window's belt-and-braces then killed a half-loaded engine, and the box recovered
-  fine — but a real first job arriving in that gap depends on sd-cpp queueing it,
-  which the 12-02 history shows it does). A candidate for the upstream issue note
-  (task-054's open item) — the daemon could health on a deeper probe instead.
+- **task-057 (todo/)** — the 24 h qwen-PUP TTL (the owner's 12-02 decision) + the
+  H3 PUP's stale `context:` metadata (32768 → 65536; the script has run `-c 65536`
+  since 11-27), in one gateway-config window.
+- **the turbo door's false-ready** (surfaced by this window: its `checkEndpoint`
+  `/sdcpp/v1/capabilities` answers 200 ~1 s after boot start, before the 13.8 GB
+  load — the daemon's health gate is status-only (`process_command.go`: 200 =
+  ready; the body is parsed only for progress); the PUP doors' `/health` is
+  load-gated, which is why they were clean here). Consequences are small: a real
+  generation request arriving mid-load is queued by sd-cpp (the 12-02 job itself
+  ran out of a mid-load request), and a 200 during load makes the service's
+  liveness probe conservative (no false recycle); the wart is operational
+  (`/running` says "ready" 30–60 s early on a cold turbo — this window's
+  `wait_ready` was fooled once, and its belt-and-braces killed a half-loaded
+  engine; the box recovered fine). The right fix is sd-cpp's — the capabilities
+  endpoint should be 503 until the model is loaded (llama.cpp's `/health`
+  semantics) — and it rides the pending upstream note (task-054).
