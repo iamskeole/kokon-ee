@@ -77,11 +77,16 @@ it the whole H3 model ran on CPU.) It encodes the PUP's caption into
 conditioning during sampling and vision-encodes references for i2i — the
 *prompting* is the PUP's job; this is the encoding half. It is **not** a separate
 door and cannot be evicted separately: it loads and unloads with the DiT, and it is
-~40 % of the door's at-rest. If this dance stays parked, **moving the qwen TE's
-compute to the CPU** (`--backend te=cpu`, the deprecated `--clip-on-cpu` pattern)
-is the alternative lever for the same ~5 GB — that is its own task (A/B cost: the
-TE runs once per job — a CPU forward of an 8B model; an estimate, unmeasured
-here).
+~40 % of the door's at-rest. A further lever — **moving the qwen TE's compute
+to the CPU** (`--backend te=cpu`, the deprecated `--clip-on-cpu` pattern) — was
+offered and **rejected by the owner (D-059-3)**: the qwen doors are heavier on
+compute and it would increase generation time. (The H3 door's `--offload-to-cpu`
+is a different thing and is **not** that: a boolean weight-*residency* flag,
+dormant on this box — `--eager-load` + `--max-vram 24` on the daemon-drained
+card keeps the whole ~18.3 GB on the card, the measured peaks prove the TE is
+resident, and `--backend te=cuda0` pins its compute to the GPU. The owner had it
+removed from the H3 boot script on 2026-12-03 to stop this exact rediscovery —
+window `h3-te-offload-removal`.)
 
 ## What the planner already does (the 1 MP references — the owner's screenshot)
 
@@ -134,5 +139,7 @@ when any of:
   unchanged — is **parked pending the observation period**; nothing is deployed now.
 - D-059-2: if the dance lands, the qwen PUP TTLs revert 86400 → 600 in the same edit
   (moot under exclusion; the retention rule is co-residency-scoped).
-- D-059-3: the qwen TE **compute** offload (`--backend te=cpu`) is a separate
-  parked idea, not part of this task.
+- D-059-3 (owner, 2026-12-03): the qwen TE **compute** offload (`--backend te=cpu`)
+  is **rejected** — the qwen doors are heavier on compute and a CPU TE would
+  increase generation time; the TEs stay on the GPU. The dance (this task) is
+  the only VRAM lever left for the qwen doors.
