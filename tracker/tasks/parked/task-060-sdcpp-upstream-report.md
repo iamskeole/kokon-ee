@@ -12,31 +12,35 @@ shape on a full card" footgun note.
 
 ## The bug (2026-12-02, apollo, build 52491bd)
 
-A multi-image i2i job on `kokon-qwen-image-2.1-turbo` (Q8_0 DiT 7.64 GB + the
-in-door Qwen3-VL-8B TE ≈ 5.8 GB + the i2i PUP door co-resident — ≈ 22 GB on
-the 24 GB card) hung mid-generation:
+The error `[E] model manager has no compatible buffer for tensor
+'text_encoders.llm.model.embed_tokens.weight' used by GET_ROWS ---
+model_manager.cpp:1701` (the **in-door** Qwen3-VL-8B TE's embedding
+weights — the encoding half, not the DiT) has two observed behaviours, both
+on the turbo door (Q8_0 DiT 7.64 GB + TE ≈ 5.8 GB; the Dec 02 job added the
+i2i PUP door — ≈ 22 GB on the 24 GB card):
 
-- the engine process stayed up — port alive, `/sdcpp/v1/capabilities`
-  answering 200 — but the job produced nothing after ~8.5 s into graph
-  setup; no OOM-kill, no exit, no further engine output;
-- the only diagnostic is in the engine's own stdout (daemon journal,
-  `logToStdout: both`):
-  `[E] model manager has no compatible buffer for tensor
-  'text_encoders.llm.model.embed_tokens.weight' used by GET_ROWS ---
-  model_manager.cpp:1701`
-  — a buffer selection/allocation failure for the text encoder's embedding
-  tensor under full-card memory pressure. The engine logged it as an error
-  line and kept serving a job it can no longer make progress on;
-- the 600 s idle TTL unloaded the zombie 82 minutes after the user's failure
-  (the TTL is the fallback that eventually frees the card; the task-054
-  watchdog does it in seconds and the user sees "The inference server was
-  loaded but stopped answering; it was restarted. Try again.").
+- **Survivable (Dec 01 13:46):** a `/v1/images/edits` job logs the [E]
+  once; sampling then completes (13.68 s), the request returns 200 in
+  18.9 s wall, the door unloads normally — the model manager's recovery
+  path can succeed;
+- **Fatal (Dec 02 14:23, the user's job):** the [E] fires 14:10:17 (the
+  job still progressing), then three times at 14:23:35 (×2) and 14:23:41 —
+  after which the job never progresses again. The engine process stays up
+  the whole time: `/sdcpp/v1/capabilities` keeps answering 200 (the
+  service's polls at 14:26:56 / 14:41:51 / 15:08:16 all succeed against a
+  dead job) until the 600 s idle TTL unloads it at 15:08:16 — 82 minutes
+  after the user's 14:26 failure; no OOM-kill, no exit, no further engine
+  output;
+- the only diagnostic in either case is the [E] in the engine's own stdout
+  (daemon journal, `logToStdout: both`). The 600 s TTL is the fallback
+  that eventually frees the card; the task-054 service-side watchdog does
+  it in seconds (a capabilities probe + a gateway unload of a
+  loaded-but-silent door) and the user sees "The inference server was
+  loaded but stopped answering; it was restarted. Try again."
 
-Evidence: the apollo daemon journal `journalctl --user -u ml-llama-swap
---since 2026-12-02T14:15 --until 2026-12-02T16:00` (the [E] line, the
-request shape, the TTL unload); the task-054 file carries the service-side
-half. **Check journal retention before quoting** — the lines are a couple of
-days old by the time this runs.
+The upstream question the issue should ask: which buffer-selection path
+fails at model_manager.cpp:1701 under full-card pressure, what recovery
+made Dec 01 complete, and why can it fail in turn (Dec 02).
 
 ## Second finding, same door class: the capabilities false-ready
 
@@ -57,8 +61,10 @@ the capabilities body).
 
 ## First moves
 
-1. Pull the 12-02 journal window (the [E] line with timestamps, the request
-   shape, the TTL unload line) from apollo.
+1. Read the snapshot (ml repo `backends/_evidence/sdcpp-getrows/` — the
+   lines are preserved; the journal still reaches back to Oct 27) and pull
+   the request *shape* details (the job bodies are not in the gateway
+   journal) from the task-054 file / the service's job records.
 2. Check whether 0915ceba still exhibits it: one window, the exact 12-02
    shape (turbo Q8, 2K multi-ref i2i, i2i PUP co-resident — the pressure
    corner), the engine stdout watched for the GET_ROWS line. (If it no
@@ -82,8 +88,10 @@ the capabilities body).
 
 ## Blockers
 
-- Journal retention on apollo (the 12-02 lines may have rotated by trigger
-  time).
+- The journal lines are snapshotted in the ml repo (above); the 11-26-era
+  lines are also still in the journal (retention back to Oct 27) but would
+  not be if this triggers much later — the snapshot + this file is then
+  the record.
 - A deliberate pressure repro (first move 2) is a window on the shared card
   — dispatch only when the box is quiet, and the 059 observation period
   means the owner's own jobs are the first signal anyway.
