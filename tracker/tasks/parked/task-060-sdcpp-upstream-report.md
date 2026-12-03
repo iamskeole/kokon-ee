@@ -10,7 +10,7 @@ PR) to `leejet/stable-diffusion.cpp` — so the watchdog can one day be
 retired, and the box config can be handed over without a "don't run this
 shape on a full card" footgun note.
 
-## The bug (2026-12-02, apollo, build 52491bd)
+## The bug (Dec 01 + Dec 02, apollo, build 0915ceba — the current build)
 
 The error `[E] model manager has no compatible buffer for tensor
 'text_encoders.llm.model.embed_tokens.weight' used by GET_ROWS ---
@@ -65,11 +65,13 @@ the capabilities body).
    lines are preserved; the journal still reaches back to Oct 27) and pull
    the request *shape* details (the job bodies are not in the gateway
    journal) from the task-054 file / the service's job records.
-2. Check whether 0915ceba still exhibits it: one window, the exact 12-02
-   shape (turbo Q8, 2K multi-ref i2i, i2i PUP co-resident — the pressure
-   corner), the engine stdout watched for the GET_ROWS line. (If it no
-   longer fires, the issue says: observed on 52491bd, not reproduced on
-   0915ceba, mechanism unconfirmed.)
+2. Both observed instances already ran on 0915ceba (the engine moved on
+   11-30) — the bug is confirmed on the current build. The remaining repro
+   step is re-running the exact 12-02 shape (turbo Q8, 2K multi-ref i2i,
+   i2i PUP co-resident — the pressure corner) to confirm it fires on
+   demand rather than as a one-off. (If it does not fire on demand, the
+   issue says: observed twice on 0915ceba under the 12-02 pressure shape,
+   not reproduced on demand, mechanism unconfirmed.)
 3. Draft the issue for `leejet/stable-diffusion.cpp`: build, the exact [E]
    line, the job shape, "engine stays up, job hangs, no OOM", our watchdog
    workaround on the consumer side; the false-ready as a second section (or
