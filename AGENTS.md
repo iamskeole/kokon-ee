@@ -49,7 +49,12 @@ it, and the revival is the reload. A long GPU job:
 1. is a self-contained **POSIX-dash** job script (no arrays or `[[` — dash
    parses incrementally, so a bash array makes it run the clean prefix and
    then die mid-script with no marker; check with `sh -n`, not just
-   `bash -n`): frees the GPU, starts the model under
+   `bash -n` — and keep it free of runtime bashisms: `sh -n` also cannot catch
+   a Bad substitution like `${var:0:16}` (no POSIX substring expansion; dash
+   passes the check, then kills the script mid-run — the 2026-12-03
+   yaml-descfix window died that way after its work was done, so the marker
+   never came; use `cut`/`printf` for string slicing in dash): frees the GPU,
+   starts the model under
    test, waits on a **1-token `/v1/completions` probe** for true
    readiness (200 = ready, 503 = still loading — `/health` lies), runs
    the tests, writes a digest, stops the model, **revives vllm
