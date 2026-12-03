@@ -97,7 +97,8 @@ when the branch's fit probe shows it costs the render nothing, else Standard (1 
 probe) — the owner's escape hatch, and the one reference shape that pushes the
 2K-edit corner furthest; even then the *sequence* stays inside the token budget
 (the canvas pays, the references fit) — so the residual risk is in the at-rest
-weights + PUP, which is what this task (or the TE offload) addresses.
+weights + PUP — this task is the lever for that (the TE **compute** offload, the
+other candidate, was rejected by the owner — D-059-3).
 
 ## Trigger (when this stops being parked)
 
