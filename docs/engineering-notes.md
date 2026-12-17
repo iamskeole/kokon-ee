@@ -330,7 +330,8 @@ in the box config as `recommendedSettings` on the model entry — data, not code
   requests and the matrix does both swaps: PE boots (evicting whatever held the card),
   answers, the DiT boots (evicting the PE), the 6 steps run. No router machinery; the
   journal of one job shows both evictions. A plain (no Prompt+) job never touches the PE.
-- **The origin gate (the 52491bd generation and up; live on 0915ceba).** The server rejects
+- **The origin gate (the 52491bd generation and up; live on b2e5f28b — the box moved
+  0915ceba → b2e5f28b on 2026-12-17 with upstream PR #2498, the GET_ROWS buffer fix).** The server rejects
   requests whose `Host`/origin it does not know (`server_access.cpp` → `Request origin is not
   allowed`). The gateway's
   reverse proxy preserves the client `Host` (`apollo.local:8081`), so every DiT boot

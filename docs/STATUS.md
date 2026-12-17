@@ -1,6 +1,6 @@
 # Status
 
-**Updated 2026-12-02.** This page is the fork's view. The upstream project's status (its
+**Updated 2026-12-17.** This page is the fork's view. The upstream project's status (its
 releases, its issues) is the origin's; the working state **of this fork** — what is in
 progress, next, the parked triggers — is [tracker/STATUS.md](../tracker/STATUS.md), which
 supersedes this page, and the current task is always the oldest file in
@@ -24,9 +24,27 @@ the prompts.
 
 ## Recently shipped on this fork
 
+- 12-17: **the engine pin moves to the upstream buffer fix, and the Dec-02 failure class is gone.**
+  The box's stock stable-diffusion.cpp doors rebuilt from 0915ceba to b2e5f28b (upstream
+  PR #2498): a mid-generation “no compatible buffer” under full-card pressure — the failure
+  behind the Dec 2 and Dec 17 quality-job deaths (the engine logged it, stayed up, and kept
+  serving a dead job) — no longer occurs: the Dec-17 shape re-ran on the new build and
+  started sampling clean, zero such errors (the old binaries stay on disk for a one-command
+  rollback). What remains on this 24 GB card is a different, pressure-only problem, not
+  that one: a 4 MP render with the prompt-enhancer still resident sits at ~95 % of the
+  card and can freeze with no progress at all — 1 MP-class jobs (the balanced preset)
+  are unaffected and complete. The fix for the 4 MP case is the enhancer↔engine
+  exclusivity work (task-059, now in the queue); the still-open “the engine reports ready
+  before it is loaded” false-positive is filed as upstream issue #2633. Until that work
+  lands, a quality-preset job on a large reference can still fail — balanced is the shape
+  that works tonight.
 - task-054: **a hung engine recovers in seconds, and a fresh deployment ships its committed prompt bundles.**
   A generation can still hit the engine's own failure mode (a buffer allocation the stock
-  engine cannot make under a fully-loaded card — it then stops answering mid-job). The
+  engine cannot make under a fully-loaded card — it then stops answering mid-job; the
+  buffer class itself is fixed upstream as of 12-03 and verified gone on the 12-17
+  rebuild — the watchdog stays the backstop for the residual class, a loaded door that
+  freezes at the card's VRAM ceiling with no progress, which the 12-17 4 MP run
+  re-confirmed). The
   service now recognises that state (the engine's door loaded and registered, but silent) and
   recycles it through the box's gateway: the user sees “The inference server was loaded but
   stopped answering; it was restarted. Try again.”, the card frees immediately instead of
