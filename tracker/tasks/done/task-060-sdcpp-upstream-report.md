@@ -1,4 +1,33 @@
-# Task-060 (PARKED — trigger-based) — the sd-cpp upstream report: the 12-02 GET_ROWS buffer bug + the capabilities false-ready
+# Task-060 (DONE 2026-12-17) — the sd-cpp upstream report: the 12-02 GET_ROWS buffer bug + the capabilities false-ready
+
+## Outcome (2026-12-17, trigger #2 fired)
+
+The 12-02-class failure recurred twice (20:43, 20:48 — the owner's quality job), still on
+the 0915ceba pin. First moves 1–2 were superseded by upstream: **PR #2498 merged 12-03
+(`b2e5f28b`)** is exactly the fix (first move 4's "propose the fix" — already proposed and
+merged upstream, 11 commits past our pin). So instead of a standalone repro + issue, the
+record is:
+
+1. **A confirmation comment on #2498** (`#issuecomment-7823516130`): the failure list since
+   12-01 (both behaviours — survivable Dec 01, fatal Dec 02/Dec 17), the exact pressure
+   shape (full door Q8 + in-door TE, i2i PUP co-resident, 2048²/40 steps, 1 reference), and
+   the consumer-side proof: rebuilt stock at b2e5f28b (same CMake options, stock submodules),
+   the exact Dec-17 shape re-run — **zero [E], sampling started clean**.
+2. **Issue #2633** — the second finding, the `capabilities` false-ready, which the 12-17
+   window re-confirmed **still present on b2e5f28b** (200 ~1 s after process start, 15 s
+   before the first sampling on a warm cache; H3's `--eager-load` gates it, the qwen doors
+   do not). Proposes an explicit load-state field in the body.
+
+The 12-17 verification also separated the two failure classes cleanly: with the buffer bug
+gone, the same shape freezes at 23,399/24,564 MiB (95.3%) with zero progress — the VRAM
+corner is task-059's, not this one's. The watchdog (D-060-1) stays: the freeze class is a
+loaded-but-hung door, which is exactly what it recycles.
+
+---
+
+*(original task text below)*
+
+## Task-060 (PARKED — trigger-based) — the sd-cpp upstream report: the 12-02 GET_ROWS buffer bug + the capabilities false-ready
 
 **Status**: parked. The 12-02 incident (task-054) is contained on our side —
 the hung-engine watchdog recycles a loaded-but-hung door through the gateway

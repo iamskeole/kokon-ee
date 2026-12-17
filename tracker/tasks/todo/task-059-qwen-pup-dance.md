@@ -1,4 +1,27 @@
-# Task-059 (PARKED — trigger-based) — the qwen PUP↔DiT eviction dance: make the qwen PUPs exclusive with the qwen DiTs (the H3 pattern)
+# Task-059 (TODO — unparked 2026-12-17 on trigger #1) — the qwen PUP↔DiT eviction dance: make the qwen PUPs exclusive with the qwen DiTs (the H3 pattern)
+
+## 12-17 evidence (trigger #1 fired: a pressure-mode hang in a qwen job)
+
+The Dec-17 quality job (full door, 2048², 40 steps, i2i PUP co-resident) re-ran on the new
+b2e5f28b build with the GET_ROWS buffer bug fixed: sampling started clean, then **the card
+pinned at 23,399/24,564 MiB (95.3%) with zero progress for 16 minutes** — no driver kill,
+no error, no output (the 11-30 silent-ceiling class); the 600 s TTL freed the card at
+22:09:59. That is first move 0's danger shape measured for the **full** door on the current
+build: PUP 7.4 GB + DiT 9.2 GB + VAE + 4MP activations ≈ 23.4 GB at the wall — the 2K-era
+corner math in "Why it exists" was right, and 4MP pushes it over. 1MP-class shapes stay
+comfortable (Dec-17 10:35 1MP PUP+DiT run completed; the balanced preset is that class and
+remains the owner's working shape until this lands). First move 0 still owes the
+**turbo-Q8 at-rest** measurement; first moves 1–3 (the staged set edit, the in-window
+proof, the TTL revert) are unchanged. The 12-17 window's yield-check false positive (a
+bare `pgrep -f vllm` matching a transient process while the daemon's own on-demand vLLM
+revival was in flight) cost the first run — the 059 window must not repeat a bare
+`pgrep -f` yield check against a model that is in the config.
+
+---
+
+*(original task text below)*
+
+## Task-059 (PARKED — trigger-based) — the qwen PUP↔DiT eviction dance: make the qwen PUPs exclusive with the qwen DiTs (the H3 pattern)
 
 **Created:** 2026-12-02, late night — the owner, after the post-q8/057/058 VRAM table,
 chose to **see how the new setup behaves first** before deciding. **Do not start this
