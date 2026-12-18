@@ -24,6 +24,18 @@ the prompts.
 
 ## Recently shipped on this fork
 
+- 12-17, late: **quality presets on large references stop freezing — the prompt
+  enhancer no longer rides along during sampling** (task-059, the H3 pattern). On
+  both qwen flavors the enhancer now runs first on its own and is evicted before
+  the engine samples; the engine state keeps only the small vision door of the
+  chat flow. A 4 MP render with the enhancer still resident — the shape that sat
+  at ~95 % of the card and froze with no progress at all — can no longer occur,
+  and the 24-hour enhancer retention is back to the normal 10-minute TTL. Cost:
+  a job that catches the enhancer cold pays its few-second boot out in the open
+  instead of hidden under it. Klein's enhancer co-residency (a designed feature)
+  is untouched. Both qwen flavors were proven in the window and the owner's own
+  retry on the new config completed clean.
+
 - 12-17: **the engine pin moves to the upstream buffer fix, and the Dec-02 failure class is gone.**
   The box's stock stable-diffusion.cpp doors rebuilt from 0915ceba to b2e5f28b (upstream
   PR #2498): a mid-generation “no compatible buffer” under full-card pressure — the failure
